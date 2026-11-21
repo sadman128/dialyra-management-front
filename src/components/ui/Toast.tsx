@@ -20,7 +20,7 @@ export function ToastContainer({
   return (
     <aside
       aria-label="Notifications"
-      className="fixed top-5 right-5 z-[9999] flex flex-col gap-2.5 w-[380px] max-w-[calc(100vw-32px)] pointer-events-none"
+      className="fixed top-5 right-5 z-[9999] flex flex-col gap-2.5 w-[400px] max-w-[calc(100vw-32px)] pointer-events-none"
     >
       {toasts.map((item) => (
         <ToastCard key={item.id} item={item} onDismiss={() => onDismiss(item.id)} />
@@ -55,30 +55,30 @@ export function ToastCard({
 
   const typeConfig = {
     success: {
-      icon: <CheckCircle2 className="w-4.5 h-4.5 text-emerald-500 shrink-0" />,
+      icon: <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />,
       titleColor: "text-emerald-600 dark:text-emerald-400",
-      border: "border-l-4 border-l-emerald-500",
+      accentBg: "bg-emerald-500",
       progressBg: "bg-emerald-500",
       defaultTitle: "Success",
     },
     error: {
-      icon: <AlertCircle className="w-4.5 h-4.5 text-rose-500 shrink-0" />,
+      icon: <AlertCircle className="w-5 h-5 text-rose-500 shrink-0" />,
       titleColor: "text-rose-600 dark:text-rose-400",
-      border: "border-l-4 border-l-rose-500",
+      accentBg: "bg-rose-500",
       progressBg: "bg-rose-500",
       defaultTitle: "Error",
     },
     info: {
-      icon: <Info className="w-4.5 h-4.5 text-[#9a55ff] shrink-0" />,
-      titleColor: "text-[#9a55ff] dark:text-[#da8cff]",
-      border: "border-l-4 border-l-[#9a55ff]",
+      icon: <Info className="w-5 h-5 text-[#9a55ff] shrink-0" />,
+      titleColor: "text-[#9a55ff] dark:text-[#c084fc]",
+      accentBg: "bg-[#9a55ff]",
       progressBg: "bg-[#9a55ff]",
       defaultTitle: "Notice",
     },
     warning: {
-      icon: <AlertTriangle className="w-4.5 h-4.5 text-[#f0a60a] shrink-0" />,
-      titleColor: "text-[#f0a60a] dark:text-[#f0a60a]",
-      border: "border-l-4 border-l-[#f0a60a]",
+      icon: <AlertTriangle className="w-5 h-5 text-[#f0a60a] shrink-0" />,
+      titleColor: "text-[#d97706] dark:text-[#f0a60a]",
+      accentBg: "bg-[#f0a60a]",
       progressBg: "bg-[#f0a60a]",
       defaultTitle: "Warning",
     },
@@ -91,24 +91,30 @@ export function ToastCard({
     <div
       role="status"
       aria-live="polite"
-      className={`pointer-events-auto relative overflow-hidden rounded-xl shadow-xl shadow-black/10 dark:shadow-black/50 transition-transform transition-opacity duration-200 transform translate-y-0
-        w-[380px] max-w-[calc(100vw-32px)] min-h-[64px] bg-white text-slate-800 border border-slate-200/90
-        dark:bg-[#18181b] dark:text-zinc-100 dark:border-zinc-800/90
-        backdrop-blur-md p-3.5 sm:p-4 flex flex-col justify-center ${typeConfig.border}`}
+      className="pointer-events-auto relative overflow-hidden rounded-lg shadow-xl shadow-black/15 dark:shadow-black/50 transition-all duration-200 transform translate-y-0
+        w-[400px] max-w-[calc(100vw-32px)] min-h-[82px] bg-white text-slate-800 border border-slate-200/90
+        dark:bg-[#1e2638] dark:text-zinc-100 dark:border-slate-700/60
+        p-4 sm:p-4.5 flex flex-col justify-center"
     >
+      {/* Inset Left Accent Bar */}
+      <div
+        className={`absolute inset-y-3.5 left-0 w-1 rounded-r-md ${typeConfig.accentBg}`}
+        aria-hidden="true"
+      />
+
       {/* Top Row: Icon + Bold Title + Dismiss Button */}
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2.5 pl-1.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="shrink-0 flex items-center justify-center">
             {typeConfig.icon}
           </span>
-          <h4 className={`text-sm font-bold truncate ${typeConfig.titleColor}`}>
+          <h4 className={`text-sm font-semibold truncate ${typeConfig.titleColor}`}>
             {titleText}
           </h4>
         </div>
         <button
           onClick={onDismiss}
-          className="p-1 rounded-md text-slate-400 hover:text-slate-600 dark:text-zinc-400 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9a55ff]"
+          className="p-1 rounded-md text-slate-400 hover:text-slate-600 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9a55ff]"
           aria-label="Dismiss toast"
         >
           <X size={15} />
@@ -117,15 +123,15 @@ export function ToastCard({
 
       {/* Second Row: Description indented underneath title text */}
       {messageText && (
-        <div className="pl-7 pr-3 mt-1">
-          <p className="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed font-normal">
+        <div className="pl-9 pr-3 mt-1.5">
+          <p className="text-[13px] text-slate-600 dark:text-slate-300 leading-snug font-normal">
             {messageText}
           </p>
         </div>
       )}
 
       {/* Synchronized Progress Bar */}
-      <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-slate-100 dark:bg-zinc-800 overflow-hidden">
+      <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-slate-100 dark:bg-slate-800/80 overflow-hidden">
         <div
           className={`h-full ${typeConfig.progressBg} transition-all duration-75 ease-linear`}
           style={{ width: `${progress}%` }}

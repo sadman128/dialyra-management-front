@@ -28,7 +28,7 @@ export interface BusinessStore {
   email: string;
   phone?: string;
   domain: string;
-  countryCode: string;
+  countryCode?: string;
   defaultCountryCode?: string;
   timezone: string;
   triggerMode: "instant" | "manual";
@@ -37,6 +37,17 @@ export interface BusinessStore {
   boundFlowName: string;
   allowGlobalSipFallback: boolean;
   sipLoginPrefix: string;
+  // Backend Telephony & Setting Extensions
+  business_code?: string;
+  concurrent_calls?: number;
+  instant_call?: boolean;
+  call_enabled?: boolean;
+  auto_retry?: boolean;
+  max_retry?: number;
+  retry_delay_mins?: number;
+  default_flow_id?: string | number;
+  callback_url?: string;
+  callback_secret?: string;
 }
 
 export interface CallAttempt {
@@ -100,6 +111,16 @@ export const mockBusinesses: BusinessStore[] = [
     boundFlowName: "Order Confirmation Flow (v1.4)",
     allowGlobalSipFallback: true,
     sipLoginPrefix: "0001",
+    business_code: "songsharer-bazar-9921",
+    concurrent_calls: 3,
+    instant_call: false,
+    call_enabled: true,
+    auto_retry: true,
+    max_retry: 3,
+    retry_delay_mins: 15,
+    default_flow_id: "flow-1",
+    callback_url: "https://songsharerbazar.com.bd/api/dialyra-callback",
+    callback_secret: "whsec_live_948f217e293041c7fa10982348",
   },
   {
     id: "biz-2",
@@ -116,6 +137,16 @@ export const mockBusinesses: BusinessStore[] = [
     boundFlowName: "Grocery Express Flow (v2.1)",
     allowGlobalSipFallback: false,
     sipLoginPrefix: "0002",
+    business_code: "uttara-supershop-4412",
+    concurrent_calls: 2,
+    instant_call: false,
+    call_enabled: true,
+    auto_retry: true,
+    max_retry: 2,
+    retry_delay_mins: 10,
+    default_flow_id: "flow-2",
+    callback_url: "https://uttaramart.com.bd/api/callback",
+    callback_secret: "whsec_live_883712fc33910411a",
   },
 ];
 

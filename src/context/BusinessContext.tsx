@@ -39,6 +39,8 @@ interface BusinessContextType {
   audioAssets: AudioAsset[];
   addAudioAsset: (asset: Omit<AudioAsset, "id">) => AudioAsset;
   deleteAudioAsset: (id: string) => void;
+  updateBusinessSettings: (updated: Partial<BusinessStore>) => void;
+  regenerateWebhookCode: () => string;
 }
 
 const BusinessContext = createContext<BusinessContextType | undefined>(undefined);
@@ -174,6 +176,22 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
     showToast(`Recharge of ৳${amount.toFixed(2)} credited to account!`, "success");
   };
 
+  const updateBusinessSettings = (updated: Partial<BusinessStore>) => {
+    setBusinesses((prev) =>
+      prev.map((b) => (b.id === activeBusinessId ? { ...b, ...updated } : b))
+    );
+    showToast("Settings updated successfully", "success");
+  };
+
+  const regenerateWebhookCode = () => {
+    const freshCode = `slug-${Math.random().toString(36).substring(2, 8)}`;
+    setBusinesses((prev) =>
+      prev.map((b) => (b.id === activeBusinessId ? { ...b, business_code: freshCode } : b))
+    );
+    showToast("Webhook endpoint slug regenerated!", "success");
+    return freshCode;
+  };
+
   return (
     <BusinessContext.Provider
       value={{
@@ -199,6 +217,8 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
         audioAssets,
         addAudioAsset,
         deleteAudioAsset,
+        updateBusinessSettings,
+        regenerateWebhookCode,
       }}
     >
       {children}
