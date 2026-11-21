@@ -524,8 +524,7 @@ export default function SettingsPage() {
             Settings
           </h1>
           <p className="text-sm text-on-surface-variant mt-1 font-medium">
-            Manage settings and preferences for{" "}
-            <strong className="text-on-surface font-bold">{activeBusiness.name}</strong>.
+            Settings for <strong className="text-on-surface font-bold">{activeBusiness.name}</strong>
           </p>
         </div>
       </div>
@@ -534,10 +533,10 @@ export default function SettingsPage() {
       <div className="flex flex-wrap items-center gap-2 bg-surface-container-low p-1.5 rounded-full w-fit border border-outline-variant/30">
         {[
           { id: "profile", label: "Profile", icon: User },
-          { id: "telephony", label: "Calling & Telephony", icon: PhoneCall },
-          { id: "hours", label: "Calling Hours", icon: Clock },
-          { id: "dnc", label: "Do Not Call", icon: Ban },
-          { id: "api", label: "API & Webhooks", icon: Code },
+          { id: "telephony", label: "Telephony", icon: PhoneCall },
+          { id: "hours", label: "Hours", icon: Clock },
+          { id: "dnc", label: "DNC", icon: Ban },
+          { id: "api", label: "API", icon: Code },
         ].map((tab) => {
           const IconComp = tab.icon;
           return (
@@ -573,7 +572,7 @@ export default function SettingsPage() {
             <div className="space-y-4 text-xs sm:text-sm">
               <div>
                 <label className="block text-on-surface font-semibold mb-1">
-                  Store / Business Name
+                  Store Name
                 </label>
                 <input
                   type="text"
@@ -588,7 +587,7 @@ export default function SettingsPage() {
 
               <div>
                 <label className="block text-on-surface font-semibold mb-1">
-                  Owner / Administrator Name
+                  Owner Name
                 </label>
                 <input
                   type="text"
@@ -604,7 +603,7 @@ export default function SettingsPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-on-surface font-semibold mb-1">
-                    Email Address
+                    Email
                   </label>
                   <input
                     type="email"
@@ -618,7 +617,7 @@ export default function SettingsPage() {
                 </div>
                 <div>
                   <label className="block text-on-surface font-semibold mb-1">
-                    Phone Number
+                    Phone
                   </label>
                   {(() => {
                     const selectedCountryCode = COUNTRY_CODES.find((c) => profileForm.phone.startsWith(c.code))?.code || "+880";
@@ -687,12 +686,12 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              {/* Dialyra v3 Telephony Controls */}
+              {/* Telephony Defaults */}
               <div className="p-3.5 rounded-xl bg-surface-container-low/80 border border-outline-variant/30 space-y-3">
-                <span className="text-xs font-semibold text-[#9a55ff] block">
-                  Dialyra v3 Engine Settings
-                </span>
-                <label className="flex items-center gap-2 cursor-pointer select-none">
+                <label className="flex items-center justify-between cursor-pointer select-none">
+                  <span className="text-xs font-semibold text-on-surface">
+                    Global SIP Fallback
+                  </span>
                   <input
                     type="checkbox"
                     checked={profileForm.allowGlobalSipFallback}
@@ -700,20 +699,12 @@ export default function SettingsPage() {
                       setProfileForm({ ...profileForm, allowGlobalSipFallback: e.target.checked });
                       setHasChanges(true);
                     }}
-                    className="w-4 h-4 rounded text-[#9a55ff] focus:ring-[#9a55ff]/30 cursor-pointer"
+                    className="w-4 h-4 rounded text-[#9a55ff] cursor-pointer"
                   />
-                  <div>
-                    <span className="text-xs font-semibold text-on-surface block">
-                      Allow Global SIP Fallback (<code>allow_global_sip_fallback</code>)
-                    </span>
-                    <span className="text-[11px] text-on-surface-variant block">
-                      Routes calls through shared carrier trunks when dedicated business trunk capacity is full.
-                    </span>
-                  </div>
                 </label>
                 <div>
                   <label className="block text-xs font-semibold text-on-surface mb-1">
-                    SIP Extension Prefix (<code>sip_login_prefix</code>)
+                    SIP Prefix
                   </label>
                   <input
                     type="text"
@@ -797,288 +788,186 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {/* TAB: CALLING & TELEPHONY CONTROLS */}
+      {/* TAB: TELEPHONY */}
       {activeTab === "telephony" && (
-        <div className="space-y-6">
-          {/* Card 1: Master Calling Switch & Mode */}
-          <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-outline-variant/20 dark:border-zinc-800/60 pb-4">
-              <div>
-                <h2 className="text-base sm:text-lg font-bold text-on-surface flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-gradient-primary" />
-                  Telephony & Outbound Dispatch
-                </h2>
-                <p className="text-xs sm:text-sm text-on-surface-variant mt-0.5 font-medium">
-                  Configure automatic dialing, channel concurrency, and retry limits for {activeBusiness.name}.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
-                  callEnabled
-                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
-                    : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
-                }`}>
-                  <span className={`w-2 h-2 rounded-full ${callEnabled ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`} />
-                  {callEnabled ? "Calling Active" : "Calling Paused"}
-                </span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {/* Master Dialing Switch */}
-              <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant/30 flex items-start justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 font-bold text-sm text-on-surface">
-                    <PhoneCall size={16} className="text-[#9a55ff]" />
-                    <span>Outbound Dialing Master Switch</span>
-                  </div>
-                  <p className="text-xs text-on-surface-variant">
-                    When enabled, incoming orders from webhooks are automatically placed in the outbound queue.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCallEnabled(!callEnabled);
-                    setHasChanges(true);
-                  }}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                    callEnabled ? "bg-[#9a55ff]" : "bg-slate-300 dark:bg-zinc-700"
-                  }`}
-                  aria-pressed={callEnabled}
-                >
-                  <span
-                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                      callEnabled ? "translate-x-5" : "translate-x-0"
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {/* Instant Calling Switch */}
-              <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant/30 flex items-start justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 font-bold text-sm text-on-surface">
-                    <Zap size={16} className="text-amber-500" />
-                    <span>24/7 Instant Calling Mode</span>
-                  </div>
-                  <p className="text-xs text-on-surface-variant">
-                    {instantCall
-                      ? "24/7 Mode: Calls dispatch immediately day or night, bypassing Calling Hours schedules."
-                      : "Strict Mode: Calls received outside Calling Hours wait in queue until the next active window."}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInstantCall(!instantCall);
-                    setHasChanges(true);
-                  }}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                    instantCall ? "bg-amber-500" : "bg-slate-300 dark:bg-zinc-700"
-                  }`}
-                  aria-pressed={instantCall}
-                >
-                  <span
-                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                      instantCall ? "translate-x-5" : "translate-x-0"
-                    }`}
-                  />
-                </button>
-              </div>
-            </div>
+        <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-5">
+          <div className="flex items-center justify-between border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
+            <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-gradient-primary" />
+              Telephony
+            </h2>
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                callEnabled
+                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                  : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+              }`}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full ${callEnabled ? "bg-emerald-500" : "bg-amber-500"}`} />
+              {callEnabled ? "Enabled" : "Disabled"}
+            </span>
           </div>
 
-          {/* Card 2: Concurrency & Channel Limits */}
-          <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-6">
-            <div>
-              <h2 className="text-base sm:text-lg font-bold text-on-surface flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-gradient-info" />
-                Channel Concurrency
-              </h2>
-              <p className="text-xs sm:text-sm text-on-surface-variant mt-0.5 font-medium">
-                Maximum number of simultaneous telephone calls dialed concurrently across this store.
-              </p>
-            </div>
-
-            <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant/30 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <label className="text-xs font-semibold text-on-surface-variant block">
-                    Concurrent Channels (1 - 10)
-                  </label>
-                  <span className="text-2xl font-black text-on-surface">
-                    {concurrentCalls} <span className="text-xs font-semibold text-on-surface-variant">simultaneous lines</span>
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (concurrentCalls > 1) {
-                        setConcurrentCalls(concurrentCalls - 1);
-                        setHasChanges(true);
-                      }
-                    }}
-                    disabled={concurrentCalls <= 1}
-                    className="w-9 h-9 rounded-lg border border-outline-variant/40 bg-white dark:bg-zinc-800 text-on-surface font-bold text-base flex items-center justify-center hover:bg-slate-100 dark:hover:bg-zinc-700 disabled:opacity-40 cursor-pointer"
-                  >
-                    -
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (concurrentCalls < 10) {
-                        setConcurrentCalls(concurrentCalls + 1);
-                        setHasChanges(true);
-                      }
-                    }}
-                    disabled={concurrentCalls >= 10}
-                    className="w-9 h-9 rounded-lg border border-outline-variant/40 bg-white dark:bg-zinc-800 text-on-surface font-bold text-base flex items-center justify-center hover:bg-slate-100 dark:hover:bg-zinc-700 disabled:opacity-40 cursor-pointer"
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
-
-              <input
-                type="range"
-                min={1}
-                max={10}
-                value={concurrentCalls}
-                onChange={(e) => {
-                  setConcurrentCalls(Number(e.target.value));
+          <div className="divide-y divide-outline-variant/15 text-sm space-y-4">
+            {/* Calls */}
+            <div className="flex items-center justify-between pt-2">
+              <span className="font-semibold text-on-surface">Calls</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCallEnabled(!callEnabled);
                   setHasChanges(true);
                 }}
-                className="w-full accent-[#9a55ff] cursor-pointer"
-              />
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
+                  callEnabled ? "bg-[#9a55ff]" : "bg-slate-300 dark:bg-zinc-700"
+                }`}
+                aria-pressed={callEnabled}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md transition duration-200 ${
+                    callEnabled ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
 
-              <div className="flex justify-between text-[11px] font-semibold text-on-surface-variant">
-                <span>1 Line (Minimal)</span>
-                <span>5 Lines (Standard Store)</span>
-                <span>10 Lines (High Volume)</span>
+            {/* 24/7 Calling */}
+            <div className="flex items-center justify-between pt-4">
+              <span className="font-semibold text-on-surface">24/7 Calling</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setInstantCall(!instantCall);
+                  setHasChanges(true);
+                }}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
+                  instantCall ? "bg-[#9a55ff]" : "bg-slate-300 dark:bg-zinc-700"
+                }`}
+                aria-pressed={instantCall}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md transition duration-200 ${
+                    instantCall ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Channels */}
+            <div className="flex items-center justify-between pt-4">
+              <span className="font-semibold text-on-surface">Channels</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (concurrentCalls > 1) {
+                      setConcurrentCalls(concurrentCalls - 1);
+                      setHasChanges(true);
+                    }
+                  }}
+                  disabled={concurrentCalls <= 1}
+                  className="w-8 h-8 rounded-lg border border-outline-variant/40 bg-surface-container-low text-on-surface font-bold text-sm flex items-center justify-center hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
+                >
+                  -
+                </button>
+                <span className="w-8 text-center font-bold text-on-surface font-mono">
+                  {concurrentCalls}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (concurrentCalls < 10) {
+                      setConcurrentCalls(concurrentCalls + 1);
+                      setHasChanges(true);
+                    }
+                  }}
+                  disabled={concurrentCalls >= 10}
+                  className="w-8 h-8 rounded-lg border border-outline-variant/40 bg-surface-container-low text-on-surface font-bold text-sm flex items-center justify-center hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
+                >
+                  +
+                </button>
               </div>
             </div>
-          </div>
 
-          {/* Card 3: Auto-Retry & Backoff Settings */}
-          <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-outline-variant/20 dark:border-zinc-800/60 pb-4">
-              <div>
-                <h2 className="text-base sm:text-lg font-bold text-on-surface flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-gradient-danger" />
-                  Auto-Retry & Backoff Policy
-                </h2>
-                <p className="text-xs sm:text-sm text-on-surface-variant mt-0.5 font-medium">
-                  Automatically re-dial customers when calls result in No Answer or Busy.
-                </p>
-              </div>
+            {/* Auto Retry */}
+            <div className="flex items-center justify-between pt-4">
+              <span className="font-semibold text-on-surface">Auto Retry</span>
               <button
                 type="button"
                 onClick={() => {
                   setAutoRetry(!autoRetry);
                   setHasChanges(true);
                 }}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
                   autoRetry ? "bg-[#9a55ff]" : "bg-slate-300 dark:bg-zinc-700"
                 }`}
                 aria-pressed={autoRetry}
               >
                 <span
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md transition duration-200 ${
                     autoRetry ? "translate-x-5" : "translate-x-0"
                   }`}
                 />
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-              {/* Max Retries */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-on-surface-variant block">
-                  Maximum Retry Attempts
-                </label>
-                <select
-                  value={maxRetry}
-                  disabled={!autoRetry}
-                  onChange={(e) => {
-                    setMaxRetry(Number(e.target.value));
-                    setHasChanges(true);
-                  }}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-[#9a55ff] disabled:opacity-50"
-                >
-                  <option value={1}>1 Attempt (Total 2 calls)</option>
-                  <option value={2}>2 Attempts (Total 3 calls)</option>
-                  <option value={3}>3 Attempts (Total 4 calls)</option>
-                  <option value={4}>4 Attempts (Total 5 calls)</option>
-                  <option value={5}>5 Attempts (Total 6 calls)</option>
-                </select>
-                <p className="text-[11px] text-on-surface-variant">
-                  Maximum times Dialyra attempts to reach customer before marking call failed.
-                </p>
-              </div>
-
-              {/* Retry Delay */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-on-surface-variant block">
-                  Retry Delay Backoff
-                </label>
-                <select
-                  value={retryDelayMins}
-                  disabled={!autoRetry}
-                  onChange={(e) => {
-                    setRetryDelayMins(Number(e.target.value));
-                    setHasChanges(true);
-                  }}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-[#9a55ff] disabled:opacity-50"
-                >
-                  <option value={5}>5 Minutes delay</option>
-                  <option value={10}>10 Minutes delay</option>
-                  <option value={15}>15 Minutes delay</option>
-                  <option value={30}>30 Minutes delay</option>
-                  <option value={45}>45 Minutes delay</option>
-                  <option value={60}>60 Minutes delay</option>
-                </select>
-                <p className="text-[11px] text-on-surface-variant">
-                  Time to wait after an unanswered call before dialing the customer again.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Card 4: Default IVR Flow */}
-          <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-6">
-            <div>
-              <h2 className="text-base sm:text-lg font-bold text-on-surface flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-gradient-success" />
-                Default IVR Confirmation Flow
-              </h2>
-              <p className="text-xs sm:text-sm text-on-surface-variant mt-0.5 font-medium">
-                The primary AI conversation flow assigned to orders that do not have custom product overrides.
-              </p>
+            {/* Max Retries */}
+            <div className="flex items-center justify-between pt-4">
+              <span className="font-semibold text-on-surface">Max Retries</span>
+              <select
+                value={maxRetry}
+                disabled={!autoRetry}
+                onChange={(e) => {
+                  setMaxRetry(Number(e.target.value));
+                  setHasChanges(true);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-[#9a55ff] disabled:opacity-50"
+              >
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <div className="space-y-2">
-              <label className="text-xs font-semibold text-on-surface-variant block">
-                Assigned Default Flow
-              </label>
+            {/* Retry Delay */}
+            <div className="flex items-center justify-between pt-4">
+              <span className="font-semibold text-on-surface">Retry Delay</span>
+              <select
+                value={retryDelayMins}
+                disabled={!autoRetry}
+                onChange={(e) => {
+                  setRetryDelayMins(Number(e.target.value));
+                  setHasChanges(true);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-[#9a55ff] disabled:opacity-50"
+              >
+                {[5, 10, 15, 30, 45, 60].map((m) => (
+                  <option key={m} value={m}>
+                    {m} min
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Default Flow */}
+            <div className="flex items-center justify-between pt-4">
+              <span className="font-semibold text-on-surface">Default Flow</span>
               <select
                 value={defaultFlowId}
                 onChange={(e) => {
                   setDefaultFlowId(e.target.value);
                   setHasChanges(true);
                 }}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-[#9a55ff]"
+                className="px-3 py-1.5 rounded-lg bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-[#9a55ff] max-w-[200px] truncate"
               >
                 {businessFlows.map((flow) => (
                   <option key={flow.id} value={flow.id}>
-                    {flow.name} (v{flow.version || "1.0"})
+                    {flow.name}
                   </option>
                 ))}
               </select>
-              <p className="text-[11px] text-on-surface-variant">
-                You can author or customize flows under the <a href="/flows" className="text-[#9a55ff] underline">Flows</a> tab.
-              </p>
             </div>
           </div>
         </div>
@@ -1087,36 +976,28 @@ export default function SettingsPage() {
       {/* TAB 2: CALLING HOURS */}
       {activeTab === "hours" && (
         <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-base sm:text-lg font-bold text-on-surface flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-gradient-info" />
-                Calling Schedules
-              </h2>
-              <p className="text-xs sm:text-sm text-on-surface-variant mt-0.5 font-medium">
-                Configure manual outbound call dispatch times by weekdays. Schedules must not override each other.
-              </p>
-            </div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
+            <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-gradient-info" />
+              Calling Hours
+            </h2>
             <button
               type="button"
               onClick={handleAddSchedule}
-              className="btn-gradient-primary text-white text-xs font-bold px-4 py-2 rounded-full inline-flex items-center gap-1.5 shadow-md hover:shadow-lg active:scale-95 transition-all cursor-pointer self-start sm:self-auto"
+              className="btn-gradient-primary text-white text-xs font-bold px-4 py-1.5 rounded-full inline-flex items-center gap-1.5 shadow-sm active:scale-95 cursor-pointer self-start sm:self-auto"
             >
-              <Plus size={15} />
+              <Plus size={14} />
               <span>Add Schedule</span>
             </button>
           </div>
 
-          {/* Schedule Conflict & Override Alert Banner */}
+          {/* Schedule Conflict Alert */}
           {scheduleConflicts.length > 0 && (
-            <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 flex items-start gap-3 shadow-2xs animate-in fade-in">
-              <AlertCircle size={20} className="shrink-0 text-rose-500 mt-0.5" />
-              <div className="space-y-1">
-                <p className="font-bold text-sm">Schedule Conflicts Detected (Will Override Each Other)</p>
-                <p className="text-xs opacity-90">
-                  Multiple schedules cannot claim overlapping hours on the same weekday. Please adjust hours or days before saving:
-                </p>
-                <ul className="list-disc list-inside text-xs space-y-1 pt-1 font-semibold">
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 flex items-start gap-2.5 text-xs animate-in fade-in">
+              <AlertCircle size={16} className="shrink-0 text-rose-500 mt-0.5" />
+              <div>
+                <p className="font-bold">Overlapping Hours Detected</p>
+                <ul className="list-disc list-inside pt-0.5 font-semibold">
                   {scheduleConflicts.map((c, i) => (
                     <li key={i}>{c.message}</li>
                   ))}
@@ -1360,18 +1241,13 @@ export default function SettingsPage() {
       {/* TAB 3: DNC REGISTRY */}
       {activeTab === "dnc" && (
         <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-base sm:text-lg font-bold text-on-surface flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-gradient-danger" />
-                Do Not Call (DNC) List
-              </h2>
-              <p className="text-xs sm:text-sm text-on-surface-variant mt-0.5 font-medium">
-                Suppressed numbers that will never receive automated calls.
-              </p>
-            </div>
+          <div className="flex items-center justify-between border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
+            <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-gradient-danger" />
+              Do Not Call
+            </h2>
             <span className="badge-inverse-danger text-xs font-bold">
-              {dncList.length} Suppressed Numbers
+              {dncList.length} numbers
             </span>
           </div>
 
@@ -1439,26 +1315,23 @@ export default function SettingsPage() {
 
       {/* TAB 4: API & WEBHOOKS */}
       {activeTab === "api" && (
-        <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-6">
-          <div>
-            <h2 className="text-base sm:text-lg font-bold text-on-surface flex items-center gap-2">
+        <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-5">
+          <div className="border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
+            <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-gradient-info" />
               API & Webhooks
             </h2>
-            <p className="text-xs sm:text-sm text-on-surface-variant mt-0.5 font-medium">
-              API keys and inbound webhook endpoints.
-            </p>
           </div>
 
           <div className="space-y-4 text-xs sm:text-sm">
-            {/* 1. Dialyra v3 Runtime Access Token */}
+            {/* 1. v3 Access Token */}
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-on-surface-variant text-xs font-semibold">
-                  Dialyra v3 Access Token (<code>calls:originate</code>)
+                  v3 Access Token
                 </label>
                 <span className="text-[10px] font-bold text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded-full">
-                  Runtime Ready
+                  Active
                 </span>
               </div>
               <div className="flex items-center gap-2 p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30">
@@ -1487,19 +1360,16 @@ export default function SettingsPage() {
                   <Copy size={15} />
                 </button>
               </div>
-              <p className="text-[11px] text-on-surface-variant mt-1">
-                Passed as <code>X-Dialyra-Access-Token</code> or <code>Bearer</code> header on <code>POST /api/v3/runtime/calls/originate</code>.
-              </p>
             </div>
 
-            {/* 2. Dialyra v2 Management JWT Token */}
+            {/* 2. Management Token */}
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-on-surface-variant text-xs font-semibold">
-                  Dialyra Management JWT Token (<code>businesses.manage</code>)
+                  Management Token
                 </label>
                 <span className="text-[10px] font-bold text-purple-500 bg-purple-500/10 px-2 py-0.5 rounded-full">
-                  Admin Scope
+                  Admin
                 </span>
               </div>
               <div className="flex items-center gap-2 p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30">
@@ -1517,7 +1387,7 @@ export default function SettingsPage() {
                 </button>
                 <button
                   onClick={() =>
-                    handleCopy("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiIxIiwiYnVzaW5lc3NJZCI6IjEiLCJyb2xlIjoiYWRtaW4ifQ.dly_sig719a", "Management JWT Token")
+                    handleCopy("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiIxIiwiYnVzaW5lc3NJZCI6IjEiLCJyb2xlIjoiYWRtaW4ifQ.dly_sig719a", "Management Token")
                   }
                   className="p-1.5 rounded-lg text-[#9a55ff] hover:bg-purple-500/10 transition-colors cursor-pointer"
                   type="button"
@@ -1525,24 +1395,21 @@ export default function SettingsPage() {
                   <Copy size={15} />
                 </button>
               </div>
-              <p className="text-[11px] text-on-surface-variant mt-1">
-                Used to author and publish IVR flows, sync SIP trunks, and configure departments.
-              </p>
             </div>
 
-            {/* 3. Inbound Webhook URL */}
+            {/* 3. Inbound Webhook */}
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-on-surface-variant text-xs font-semibold">
-                  Order Inbound Webhook URL (Storefront to Dialyra)
+                  Inbound Webhook
                 </label>
                 <button
                   type="button"
                   onClick={() => setRegenerateSlugModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#9a55ff] hover:text-[#da8cff] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs font-bold text-[#9a55ff] hover:text-[#da8cff] transition-colors cursor-pointer"
                 >
                   <RefreshCw size={12} />
-                  <span>Regenerate Slug</span>
+                  <span>Regenerate</span>
                 </button>
               </div>
               <div className="flex items-center gap-2 p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30">
@@ -1562,15 +1429,12 @@ export default function SettingsPage() {
                   <Copy size={15} />
                 </button>
               </div>
-              <p className="text-[11px] text-on-surface-variant mt-1">
-                Point your WooCommerce or custom shop order notification webhook to this endpoint with HMAC-SHA256 signature.
-              </p>
             </div>
 
-            {/* 4. HMAC Signing Secret */}
+            {/* 4. Webhook Secret */}
             <div>
               <label className="text-on-surface-variant text-xs font-semibold block mb-1">
-                Webhook HMAC SHA-256 Signing Secret
+                Webhook Secret
               </label>
               <div className="flex items-center gap-2 p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30">
                 <code className="font-mono text-on-surface text-xs truncate flex-1">
@@ -1589,7 +1453,7 @@ export default function SettingsPage() {
                   onClick={() =>
                     handleCopy(
                       callbackSecret,
-                      "Webhook Signing Secret"
+                      "Webhook Secret"
                     )
                   }
                   className="p-1.5 rounded-lg text-[#9a55ff] hover:bg-purple-500/10 transition-colors cursor-pointer"
@@ -1600,10 +1464,10 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            {/* 5. Outbound Store Callback URL */}
+            {/* 5. Callback URL */}
             <div>
               <label className="text-on-surface-variant text-xs font-semibold block mb-1">
-                Outbound Store Callback URL (Dialyra to Storefront)
+                Callback URL
               </label>
               <div className="flex items-center gap-2 p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30">
                 <input
@@ -1626,9 +1490,6 @@ export default function SettingsPage() {
                   <Copy size={15} />
                 </button>
               </div>
-              <p className="text-[11px] text-on-surface-variant mt-1">
-                Dialyra dispatches signed webhooks here when calls are confirmed, cancelled, or retry timers expire.
-              </p>
             </div>
           </div>
         </div>
