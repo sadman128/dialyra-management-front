@@ -129,28 +129,18 @@ export default function TestToolsPage() {
     <div className="flex flex-col w-full space-y-6 pb-16">
       {/* 1. Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-on-surface-variant/70 mb-1">
-            <span>Dashboard</span>
-            <ChevronRight size={13} />
-            <span className="text-[#9a55ff] font-bold">Test Tools</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-on-surface flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
-              <Wrench size={20} />
-            </span>
-            Test Tools
-          </h1>
-          <p className="text-sm text-on-surface-variant mt-1 font-medium">
-            Simulate outbound calls and test webhook payloads.
-          </p>
-        </div>
+        <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-on-surface flex items-center gap-3">
+          <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
+            <Wrench size={20} />
+          </span>
+          Test Tools
+        </h1>
 
         {/* Quick Action Controls */}
-        <div className="flex items-center gap-2.5">
-          <span className="badge-inverse-success flex items-center gap-1.5 py-1 px-3 text-xs font-bold rounded-full">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            Sandbox Active
+        <div className="flex items-center gap-3">
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
+            Sandbox Ready
           </span>
           <button
             onClick={() => setClearConfirmOpen(true)}

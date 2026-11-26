@@ -27,6 +27,7 @@ import {
   User,
   LogOut,
   Package,
+  Clock,
 } from "lucide-react";
 
 const NAV_ITEMS = [
@@ -34,6 +35,7 @@ const NAV_ITEMS = [
   { name: "Businesses", href: "/businesses", icon: Building2 },
   { name: "Flows", href: "/flows", icon: GitBranch },
   { name: "Products", href: "/products", icon: Package },
+  { name: "Call queue", href: "/queue", icon: Clock },
   { name: "Call History", href: "/call-history", icon: History },
   { name: "Departments", href: "/departments", icon: Network },
   { name: "Agents", href: "/agents", icon: Users },
@@ -53,29 +55,30 @@ export default function DashboardLayout({
   const [storeDropdownOpen, setStoreDropdownOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [systemOnline, setSystemOnline] = useState<boolean>(true);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const [notifications, setNotifications] = useState([
     {
       id: "1",
       title: "Node BD-02 Active",
-      desc: "System running smoothly. Latency 18ms.",
+      desc: "Latency 18 ms.",
       time: "10m ago",
       type: "success",
       read: false,
     },
     {
       id: "2",
-      title: "Order #1046 Auto-Retried",
-      desc: "No-answer redial scheduled in 15 mins.",
+      title: "Order #1046 Queued",
+      desc: "Retry scheduled in 15 mins.",
       time: "25m ago",
       type: "warning",
       read: false,
     },
     {
       id: "3",
-      title: "Store Webhook 200 OK",
-      desc: "Order confirmation received and logged.",
+      title: "Webhook Delivered",
+      desc: "Order confirmation logged.",
       time: "1h ago",
       type: "info",
       read: true,
@@ -85,7 +88,36 @@ export default function DashboardLayout({
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
-  // Close all popovers and drawers on focus loss, click outside, or Escape
+  useEffect(() => {
+    const activeItem = NAV_ITEMS.find((item) => pathname.startsWith(item.href));
+    const pageTitle = pathname.startsWith("/flows/builder")
+      ? "Flow Builder"
+      : pathname.startsWith("/test-tools")
+      ? "Test Tools"
+      : activeItem?.name;
+    document.title = pageTitle ? `${pageTitle} | Dialyra` : "Dialyra";
+  }, [pathname]);
+
+  useEffect(() => {
+    let active = true;
+    const checkHealth = () => {
+      const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+      fetch(`${apiBase}/api/v1/sip-trunks/health/status`)
+        .then((r) => {
+          if (active) setSystemOnline(r.ok);
+        })
+        .catch(() => {
+          if (active) setSystemOnline(false);
+        });
+    };
+    checkHealth();
+    const timer = setInterval(checkHealth, 30000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
@@ -118,7 +150,6 @@ export default function DashboardLayout({
     };
   }, []);
 
-  // Spotlight hover effect for all bento-card elements
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
       const card = (e.target as HTMLElement).closest(".bento-card") as HTMLElement | null;
@@ -141,16 +172,15 @@ export default function DashboardLayout({
 
   return (
     <div className="min-h-screen bg-surface dark:bg-[#09090b] font-body-md text-on-surface antialiased flex flex-col relative overflow-x-clip">
-      {/* Branded Fixed TriZync Background Image - Subtle dark geometry on dark grey / black canvas */}
+      {/* Light mode workspace background geometry (kept clean in dark mode) */}
       <div
-        className="fixed inset-0 pointer-events-none z-0 bg-cover bg-center bg-no-repeat opacity-60 dark:opacity-[0.035]"
+        className="fixed inset-0 pointer-events-none z-0 bg-cover bg-center bg-no-repeat opacity-60 dark:opacity-0"
         style={{ backgroundImage: `url('/images/trizync-bg.png')`, backgroundAttachment: "fixed" }}
       />
 
-      {/* 1. Desktop Fixed Sidebar - White / Clean Surface (10% wider: 280px) */}
+      {/* 1. Desktop Fixed Sidebar */}
       <aside className="fixed left-0 top-0 h-full w-[280px] bg-white dark:bg-[#121215] text-on-surface z-50 hidden lg:flex flex-col justify-between border-r border-outline-variant/30 dark:border-zinc-800/80 shadow-sm">
         <div className="flex flex-col">
-          {/* Brand Header */}
           <div className="px-6 pt-6 pb-6 border-b border-outline-variant/20">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#da8cff] to-[#9a55ff] flex items-center justify-center text-white font-black text-xl shadow-md shadow-purple-500/30">
@@ -167,7 +197,6 @@ export default function DashboardLayout({
             </div>
           </div>
 
-          {/* Navigation Items */}
           <nav className="flex flex-col gap-1.5 px-3 py-4">
             {NAV_ITEMS.map((item) => {
               const IconComp = item.icon;
@@ -196,7 +225,6 @@ export default function DashboardLayout({
           </nav>
         </div>
 
-        {/* User Logout Footer */}
         <div className="p-4 pb-6 border-t border-outline-variant/20">
           <button
             onClick={() => setLogoutModalOpen(true)}
@@ -209,7 +237,7 @@ export default function DashboardLayout({
         </div>
       </aside>
 
-      {/* 2. Mobile Slide-Over Drawer (< lg) - Matching White / Clean Surface */}
+      {/* 2. Mobile Slide-Over Drawer */}
       {mobileDrawerOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
@@ -234,8 +262,9 @@ export default function DashboardLayout({
                 </div>
                 <button
                   onClick={() => setMobileDrawerOpen(false)}
-                  className="p-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition"
+                  className="p-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition cursor-pointer"
                   aria-label="Close menu"
+                  type="button"
                 >
                   <X size={20} />
                 </button>
@@ -273,7 +302,8 @@ export default function DashboardLayout({
                   setMobileDrawerOpen(false);
                   setLogoutModalOpen(true);
                 }}
-                className="w-full py-2.5 px-3 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold text-xs flex items-center justify-center gap-2 hover:bg-rose-500/20 transition"
+                className="w-full py-2.5 px-3 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold text-xs flex items-center justify-center gap-2 hover:bg-rose-500/20 transition cursor-pointer"
+                type="button"
               >
                 <LogOut size={16} />
                 <span>Log Out</span>
@@ -285,19 +315,17 @@ export default function DashboardLayout({
 
       {/* 3. Main Workspace with Fixed Header */}
       <div className="w-full pl-0 lg:pl-[280px] flex flex-col min-h-screen relative z-10 min-w-0 max-w-full">
-        {/* Top Navbar Header */}
         <header className="fixed top-0 left-0 lg:left-[280px] right-0 h-16 sm:h-20 bg-surface-container-lowest/90 backdrop-blur-xl z-40 flex items-center justify-between px-4 sm:px-8 shadow-xs border-b border-outline-variant/30">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            {/* Mobile Hamburger Button */}
             <button
               onClick={() => setMobileDrawerOpen(true)}
-              className="lg:hidden p-1.5 sm:p-2 rounded-xl text-on-surface hover:bg-surface-container transition-colors shrink-0"
+              className="lg:hidden p-1.5 sm:p-2 rounded-xl text-on-surface hover:bg-surface-container transition-colors shrink-0 cursor-pointer"
               aria-label="Open navigation menu"
+              type="button"
             >
               <Menu size={20} />
             </button>
 
-            {/* Active Business Dropdown Switcher */}
             <div className="relative min-w-0" data-popover>
               <button
                 onClick={() => setStoreDropdownOpen(!storeDropdownOpen)}
@@ -329,8 +357,9 @@ export default function DashboardLayout({
                           ? "btn-gradient-primary text-white"
                           : "text-on-surface hover:bg-surface-container-low"
                       }`}
+                      type="button"
                     >
-                      <span>{biz.name}</span>
+                      <span className="truncate">{biz.name}</span>
                       {biz.id === activeBusiness.id && <Check size={16} />}
                     </button>
                   ))}
@@ -339,27 +368,40 @@ export default function DashboardLayout({
             </div>
           </div>
 
-          {/* Header Controls: Sync, Theme Toggle, Notifications, User */}
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-            {/* Sync Button */}
+            {/* Kept: Top bar dot and Online */}
+            <div
+              className="hidden sm:inline-flex items-center gap-2 px-2 text-xs font-semibold text-on-surface"
+              title={systemOnline ? "Online" : "Offline"}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  systemOnline ? "bg-emerald-500" : "bg-rose-500"
+                }`}
+                aria-hidden="true"
+              />
+              <span>{systemOnline ? "Online" : "Offline"}</span>
+            </div>
+
             <button
               onClick={handleSync}
               disabled={syncing}
               className="flex items-center gap-1.5 p-2 sm:px-3 sm:py-2 rounded-xl bg-surface-container-lowest text-on-surface text-xs sm:text-sm font-semibold hover:bg-surface-container-low transition-all shadow-xs hover:shadow border border-outline-variant/30 active:scale-95 cursor-pointer"
               type="button"
+              aria-label="Sync channels"
             >
               <Zap
                 size={16}
                 className={`text-[#9a55ff] shrink-0 ${syncing ? "animate-spin" : ""}`}
               />
-              <span className="hidden sm:inline">Sync</span>
+              <span className="hidden sm:inline">{syncing ? "Syncing..." : "Sync"}</span>
             </button>
 
-            {/* Light / Dark Mode Toggle Button */}
             <button
               onClick={toggleTheme}
               className="p-2 sm:p-2.5 rounded-xl bg-surface-container-low text-on-surface hover:bg-surface-container transition-all flex items-center justify-center border border-outline-variant/30 shadow-2xs hover:shadow-xs active:scale-95 cursor-pointer"
               type="button"
+              aria-label={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
               title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
             >
               {theme === "dark" ? (
@@ -369,54 +411,49 @@ export default function DashboardLayout({
               )}
             </button>
 
-            {/* Notifications Bell with Modal Dropdown */}
+            {/* Kept: Current clean Notification design */}
             <div className="relative" data-popover>
               <button
                 onClick={() => setNotifModalOpen(!notifModalOpen)}
                 className="relative p-2 sm:p-2.5 rounded-xl bg-surface-container-low text-on-surface hover:bg-surface-container transition-all flex items-center justify-center border border-outline-variant/30 shadow-2xs hover:shadow-xs active:scale-95 cursor-pointer"
                 type="button"
-                title="Notifications"
+                aria-label="Notifications"
+                aria-expanded={notifModalOpen}
               >
                 <Bell size={17} />
                 {unreadCount > 0 && (
-                  <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-surface-container-lowest animate-pulse" />
+                  <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-rose-500" aria-hidden="true" />
                 )}
               </button>
 
-              {/* Notification Popover Modal */}
               {notifModalOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-surface-container-lowest rounded-2xl shadow-2xl border border-outline-variant/30 p-4 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
-                  <div className="flex items-center justify-between pb-3 border-b border-outline-variant/20">
-                    <div className="flex items-center gap-2">
-                      <Bell size={17} className="text-[#9a55ff]" />
-                      <h4 className="font-bold text-sm text-on-surface">Notifications</h4>
-                      {unreadCount > 0 && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#9a55ff] text-white">
-                          {unreadCount} new
-                        </span>
-                      )}
-                    </div>
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-surface-container-lowest rounded-xl shadow-stitch-card p-4 z-50 space-y-3 border border-outline-variant/30">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-semibold text-sm text-on-surface">
+                      Notifications {unreadCount > 0 ? `(${unreadCount})` : ""}
+                    </h4>
                     {notifications.length > 0 && unreadCount > 0 && (
                       <button
                         onClick={() => setNotifications(notifications.map((n) => ({ ...n, read: true })))}
-                        className="text-xs text-on-surface-variant hover:text-[#9a55ff] transition font-semibold cursor-pointer"
+                        className="text-xs text-[#9a55ff] hover:underline font-medium cursor-pointer"
+                        type="button"
                       >
                         Mark all read
                       </button>
                     )}
                   </div>
 
-                  <div className="py-2 divide-y divide-outline-variant/10 max-h-72 overflow-y-auto">
+                  <div className="space-y-2 max-h-72 overflow-y-auto">
                     {notifications.length === 0 ? (
-                      <div className="py-8 text-center text-xs text-on-surface-variant font-medium">
-                        No notifications right now.
+                      <div className="py-8 text-center text-xs text-on-surface-variant">
+                        No notifications
                       </div>
                     ) : (
                       notifications.map((n) => (
                         <div
                           key={n.id}
-                          className={`py-2.5 px-2 flex items-start gap-2.5 transition rounded-xl ${
-                            !n.read ? "bg-purple-500/10 dark:bg-purple-500/20" : ""
+                          className={`p-2.5 flex items-start gap-2.5 rounded-lg ${
+                            !n.read ? "bg-surface-container" : "bg-surface-container-low"
                           }`}
                         >
                           <span
@@ -425,15 +462,14 @@ export default function DashboardLayout({
                                 ? "bg-emerald-500"
                                 : n.type === "warning"
                                 ? "bg-amber-500"
-                                : "bg-sky-500"
+                                : "bg-[#9a55ff]"
                             }`}
+                            aria-hidden="true"
                           />
                           <div className="flex-1 min-w-0">
-                            <p className="text-xs font-bold text-on-surface">{n.title}</p>
-                            <p className="text-[11px] text-on-surface-variant font-medium truncate">
-                              {n.desc}
-                            </p>
-                            <span className="text-[10px] text-on-surface-variant/70 mt-0.5 block font-mono">
+                            <p className="text-xs font-semibold text-on-surface">{n.title}</p>
+                            <p className="text-xs text-on-surface-variant truncate">{n.desc}</p>
+                            <span className="text-xs text-on-surface-variant tabular-nums mt-0.5 block">
                               {n.time}
                             </span>
                           </div>
@@ -443,16 +479,18 @@ export default function DashboardLayout({
                   </div>
 
                   {notifications.length > 0 && (
-                    <div className="pt-2.5 border-t border-outline-variant/20 flex justify-between items-center text-xs">
+                    <div className="pt-1 flex justify-between items-center text-xs">
                       <button
                         onClick={() => setNotifications([])}
-                        className="text-on-surface-variant hover:text-rose-500 transition font-semibold text-[11px] cursor-pointer"
+                        className="text-on-surface-variant hover:text-rose-500 font-medium cursor-pointer"
+                        type="button"
                       >
-                        Clear All
+                        Clear all
                       </button>
                       <button
                         onClick={() => setNotifModalOpen(false)}
-                        className="text-[#9a55ff] font-bold hover:underline text-[11px] cursor-pointer"
+                        className="text-[#9a55ff] font-semibold hover:underline cursor-pointer"
+                        type="button"
                       >
                         Close
                       </button>
@@ -462,13 +500,12 @@ export default function DashboardLayout({
               )}
             </div>
 
-            {/* User Profile Button with Modal */}
             <div className="relative" data-popover>
               <button
                 onClick={() => setProfileModalOpen(!profileModalOpen)}
                 className="flex items-center gap-2 p-1.5 sm:px-3 sm:py-2 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface border border-outline-variant/30 shadow-2xs hover:shadow transition-all cursor-pointer"
                 type="button"
-                title="Account Menu"
+                aria-label="Account Menu"
               >
                 <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#da8cff] to-[#9a55ff] flex items-center justify-center text-white font-bold shadow-xs">
                   <User size={15} />
@@ -541,22 +578,20 @@ export default function DashboardLayout({
           </div>
         </header>
 
-        {/* Page Main Content Area */}
         <main className="w-full min-w-0 max-w-full pt-20 px-4 sm:px-8 bg-transparent min-h-screen overflow-x-clip">
           <div className="w-full max-w-full py-6 min-w-0">{children}</div>
         </main>
       </div>
 
-      {/* Logout Confirmation Modal */}
       <ConfirmModal
         isOpen={logoutModalOpen}
         onClose={() => setLogoutModalOpen(false)}
         onConfirm={() => {
           setLogoutModalOpen(false);
-          showToast("Signed out of administrative console", "info");
+          showToast("Signed out of console", "info");
         }}
         title="Log Out"
-        description="Are you sure you want to log out of Dialyra Management? You will need to sign in again to access call controls."
+        description="You will need to sign in again to access call controls."
         confirmText="Log Out"
         variant="danger"
         icon="logout"

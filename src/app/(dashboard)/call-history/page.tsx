@@ -6,7 +6,6 @@ import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import {
   History,
   Search,
-  ChevronRight,
   ChevronDown,
   Download,
   Calendar,
@@ -21,6 +20,26 @@ import {
   Play,
   Volume2,
 } from "lucide-react";
+
+function formatOutcomeLabel(outcome: string) {
+  switch (outcome) {
+    case "CONFIRMED":
+      return "Confirmed";
+    case "CANCELLED":
+      return "Cancelled";
+    case "NO_ANSWER":
+      return "No Answer";
+    case "BUSY":
+      return "Busy";
+    case "RETRY_QUEUED":
+      return "Retry Queued";
+    default:
+      return outcome
+        .toLowerCase()
+        .replace(/_/g, " ")
+        .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+}
 
 export default function CallHistoryPage() {
   const { activeBusiness, calls, retryCall, showToast } = useBusiness();
@@ -81,27 +100,16 @@ export default function CallHistoryPage() {
     <div className="flex flex-col w-full space-y-6 pb-16">
       {/* Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-on-surface-variant/70 mb-1">
-            <span>Dashboard</span>
-            <ChevronRight size={13} />
-            <span className="text-[#9a55ff] font-bold">Call History</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-on-surface flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
-              <History size={20} />
-            </span>
-            Call History
-          </h1>
-          <p className="text-sm text-on-surface-variant mt-1 font-medium">
-            Call records and interaction logs for{" "}
-            <strong className="text-on-surface font-bold">{activeBusiness.name}</strong>.
-          </p>
-        </div>
+        <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-on-surface flex items-center gap-3">
+          <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
+            <History size={20} />
+          </span>
+          Call History
+        </h1>
         <div className="flex items-center gap-2">
-          <span className="text-xs sm:text-sm font-semibold text-on-surface-variant bg-white dark:bg-[#121215] px-4 py-2 rounded-full border border-outline-variant/30 dark:border-zinc-800/80 shadow-2xs flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            Live Sync: <strong>{totalCallsCount} calls recorded</strong>
+          <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-on-surface-variant">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+            <span>{totalCallsCount} calls recorded</span>
           </span>
         </div>
       </div>
@@ -258,18 +266,21 @@ export default function CallHistoryPage() {
                         </td>
                         <td className="px-5 py-4">
                           {call.outcome === "CONFIRMED" && (
-                            <span className="font-bold text-xs sm:text-sm text-emerald-500 select-none">
-                              CONFIRMED
+                            <span className="inline-flex items-center gap-1.5 font-bold text-xs sm:text-sm text-on-surface select-none">
+                              <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                              <span>Confirmed</span>
                             </span>
                           )}
                           {call.outcome === "CANCELLED" && (
-                            <span className="font-bold text-xs sm:text-sm text-rose-500 select-none">
-                              CANCELLED
+                            <span className="inline-flex items-center gap-1.5 font-bold text-xs sm:text-sm text-on-surface select-none">
+                              <span className="w-2 h-2 rounded-full bg-rose-500" aria-hidden="true" />
+                              <span>Cancelled</span>
                             </span>
                           )}
                           {call.outcome !== "CONFIRMED" && call.outcome !== "CANCELLED" && (
-                            <span className="font-bold text-xs sm:text-sm text-amber-500 select-none">
-                              {call.outcome.replace("_", " ")}
+                            <span className="inline-flex items-center gap-1.5 font-bold text-xs sm:text-sm text-on-surface select-none">
+                              <span className="w-2 h-2 rounded-full bg-amber-500" aria-hidden="true" />
+                              <span>{formatOutcomeLabel(call.outcome)}</span>
                             </span>
                           )}
                         </td>
@@ -351,16 +362,18 @@ export default function CallHistoryPage() {
                                       <span className="text-on-surface font-mono font-semibold">
                                         Cost: ৳ {att.costAmount.toFixed(2)}
                                       </span>
-                                      <span
-                                        className={
-                                          att.outcome === "CONFIRMED"
-                                            ? "badge-inverse-success text-xs"
-                                            : att.outcome === "CANCELLED"
-                                            ? "badge-inverse-danger text-xs"
-                                            : "badge-inverse-warning text-xs"
-                                        }
-                                      >
-                                        {att.outcome}
+                                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface">
+                                        <span
+                                          className={`w-2 h-2 rounded-full ${
+                                            att.outcome === "CONFIRMED"
+                                              ? "bg-emerald-500"
+                                              : att.outcome === "CANCELLED"
+                                              ? "bg-rose-500"
+                                              : "bg-amber-500"
+                                          }`}
+                                          aria-hidden="true"
+                                        />
+                                        <span>{formatOutcomeLabel(att.outcome)}</span>
                                       </span>
                                     </div>
                                   </div>

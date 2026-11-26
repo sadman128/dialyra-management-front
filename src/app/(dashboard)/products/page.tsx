@@ -10,7 +10,6 @@ import {
   Plus,
   Upload,
   Search,
-  ChevronRight,
   ChevronDown,
   GitBranch,
   Pencil,
@@ -103,12 +102,17 @@ export default function ProductsPage() {
 
   // Filter products by search and flow
   const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return products.filter((p) => {
+      const extId = String(p.external_id || p.productId || "").toLowerCase();
+      const internalId = String(p.id || "").toLowerCase();
       const matchesSearch =
-        p.name.toLowerCase().includes(search.toLowerCase()) ||
-        p.productId.toLowerCase().includes(search.toLowerCase());
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        extId.includes(q) ||
+        internalId.includes(q);
       const matchesFlow =
-        selectedFlowFilter === "all" || p.flowId === selectedFlowFilter;
+        selectedFlowFilter === "all" || String(p.flowId) === selectedFlowFilter;
       return matchesSearch && matchesFlow;
     });
   }, [products, search, selectedFlowFilter]);
@@ -119,7 +123,7 @@ export default function ProductsPage() {
       showToast("Please create a call flow first before adding products.", "warning");
       return;
     }
-    setNewProductId(`PRD-${Math.floor(100 + Math.random() * 900)}`);
+    setNewProductId(`EXT-${Math.floor(100 + Math.random() * 900)}`);
     setNewProductName("");
     setNewProductPrice("");
     setNewProductFlowId(defaultFlow ? defaultFlow.id : businessFlows[0]?.id || "");
@@ -142,6 +146,7 @@ export default function ProductsPage() {
 
     addProduct({
       businessId: activeBusiness.id,
+      external_id: newProductId.trim(),
       productId: newProductId.trim(),
       name: newProductName.trim(),
       flowId: assignedFlow.id,
@@ -155,10 +160,10 @@ export default function ProductsPage() {
   // Open Edit Modal
   const handleOpenEdit = (p: ProductItem) => {
     setEditingProduct(p);
-    setEditProductId(p.productId);
+    setEditProductId(p.external_id || p.productId || "");
     setEditProductName(p.name);
-    setEditProductFlowId(p.flowId);
-    setEditProductPrice(p.price || "");
+    setEditProductFlowId(String(p.flowId));
+    setEditProductPrice(p.price ? String(p.price) : "");
   };
 
   // Submit Edit Product
@@ -174,6 +179,7 @@ export default function ProductsPage() {
 
     updateProduct({
       ...editingProduct,
+      external_id: editProductId.trim(),
       productId: editProductId.trim(),
       name: editProductName.trim(),
       flowId: targetFlow ? targetFlow.id : editingProduct.flowId,
@@ -185,7 +191,7 @@ export default function ProductsPage() {
   };
 
   // Handle Quick Inline Flow Switch
-  const handleQuickFlowChange = (productId: string, newFlowId: string) => {
+  const handleQuickFlowChange = (productId: string | number, newFlowId: string) => {
     const flow = businessFlows.find((f) => f.id === newFlowId);
     if (flow) {
       updateProductFlow(productId, flow.id, flow.name);
@@ -271,6 +277,7 @@ export default function ProductsPage() {
 
     const itemsToImport = parsedRows.map((r) => ({
       businessId: activeBusiness.id,
+      external_id: r.productId,
       productId: r.productId,
       name: r.name,
       flowId: r.flowId,
@@ -286,25 +293,14 @@ export default function ProductsPage() {
 
   return (
     <div className="flex flex-col w-full space-y-6 pb-16">
-      {/* 1. Header (No colorful cards on top!) */}
+      {/* 1. Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-on-surface-variant/70 mb-1">
-            <span>Dashboard</span>
-            <ChevronRight size={13} />
-            <span className="text-[#9a55ff] font-bold">Products</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-on-surface flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
-              <Package size={20} />
-            </span>
-            Products
-          </h1>
-          <p className="text-sm text-on-surface-variant mt-1 font-medium">
-            Manage product catalog and assigned call flows for{" "}
-            <strong className="text-on-surface font-bold">{activeBusiness.name}</strong>.
-          </p>
-        </div>
+        <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-on-surface flex items-center gap-3">
+          <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
+            <Package size={20} />
+          </span>
+          Products
+        </h1>
 
         {/* Action Buttons */}
         <div className="flex items-center gap-2.5 flex-wrap">
@@ -404,11 +400,12 @@ export default function ProductsPage() {
 
         {/* Table Content */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse" style={{ minWidth: "720px" }}>
+          <table className="w-full text-left border-collapse" style={{ minWidth: "840px" }}>
             <thead>
               <tr className="bg-surface-container-low/70 text-on-surface-variant text-xs font-semibold border-b border-outline-variant/20">
-                <th className="px-5 py-3 w-16">#</th>
+                <th className="px-5 py-3 w-14">#</th>
                 <th className="px-5 py-3">Product ID</th>
+                <th className="px-5 py-3">External ID</th>
                 <th className="px-5 py-3">Product Name</th>
                 <th className="px-5 py-3">Price</th>
                 <th className="px-5 py-3">Assigned Flow</th>
@@ -418,7 +415,7 @@ export default function ProductsPage() {
             <tbody className="divide-y divide-outline-variant/15 text-sm text-on-surface">
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-on-surface-variant">
+                  <td colSpan={7} className="py-12 text-center text-on-surface-variant">
                     <div className="flex flex-col items-center justify-center space-y-2">
                       <Package size={32} className="text-on-surface-variant/40" />
                       <p className="font-semibold text-sm">
@@ -430,6 +427,7 @@ export default function ProductsPage() {
                         <button
                           onClick={handleOpenAddModal}
                           className="mt-2 text-xs font-bold text-[#9a55ff] hover:underline cursor-pointer"
+                          type="button"
                         >
                           + Add your first product
                         </button>
@@ -440,6 +438,8 @@ export default function ProductsPage() {
               ) : (
                 filteredProducts.map((p, index) => {
                   const isCurrentDefaultFlow = defaultFlow?.id === p.flowId;
+                  const internalProductId = String(p.id).replace(/^EXT-/i, "");
+                  const externalProductId = p.external_id || p.productId || "-";
                   return (
                     <tr
                       key={p.id}
@@ -450,10 +450,15 @@ export default function ProductsPage() {
                         {index + 1}
                       </td>
 
-                      {/* Product ID */}
+                      {/* Product ID (Internal Dialyra ID, clean simple font, no EXT prefix) */}
+                      <td className="px-5 py-3.5 text-sm font-medium text-on-surface">
+                        {internalProductId}
+                      </td>
+
+                      {/* External ID (Vendor ID) */}
                       <td className="px-5 py-3.5">
-                        <span className="font-mono text-xs font-bold bg-surface-container-low px-2.5 py-1 rounded-md border border-outline-variant/30 text-on-surface">
-                          {p.productId}
+                        <span className="font-mono text-xs sm:text-sm font-bold text-[#9a55ff] dark:text-[#da8cff]">
+                          {externalProductId}
                         </span>
                       </td>
 
@@ -464,17 +469,17 @@ export default function ProductsPage() {
 
                       {/* Price */}
                       <td className="px-5 py-3.5 font-medium text-xs sm:text-sm text-on-surface-variant font-mono">
-                        {p.price || "—"}
+                        {p.formatted_price || p.price || "-"}
                       </td>
 
-                      {/* Assigned Flow (Inline Editable on the fly) */}
+                      {/* Assigned Flow (Larger suitable dropdown size) */}
                       <td className="px-5 py-3.5">
-                        <div className="flex items-center gap-2">
-                          <div className="relative inline-block">
+                        <div className="flex items-center gap-2.5">
+                          <div className="relative inline-block min-w-[210px]">
                             <select
                               value={p.flowId}
                               onChange={(e) => handleQuickFlowChange(p.id, e.target.value)}
-                              className="appearance-none bg-surface-container-low hover:bg-surface-container text-xs font-bold text-on-surface pl-7 pr-7 py-1.5 rounded-full border border-outline-variant/30 focus:outline-none focus:ring-2 focus:ring-[#9a55ff]/30 transition cursor-pointer shadow-2xs"
+                              className="w-full appearance-none bg-surface-container-low hover:bg-surface-container text-xs sm:text-sm font-semibold text-on-surface pl-8 pr-8 py-2 rounded-full border border-outline-variant/30 focus:outline-none focus:ring-2 focus:ring-[#9a55ff]/30 transition cursor-pointer shadow-2xs"
                               title="Change assigned flow"
                             >
                               {businessFlows.map((flow) => (
@@ -484,18 +489,19 @@ export default function ProductsPage() {
                               ))}
                             </select>
                             <GitBranch
-                              size={13}
-                              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#9a55ff] pointer-events-none"
+                              size={15}
+                              className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9a55ff] pointer-events-none"
                             />
                             <ChevronDown
-                              size={13}
-                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none"
+                              size={15}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none"
                             />
                           </div>
 
                           {isCurrentDefaultFlow && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/10 text-[#9a55ff] border border-purple-500/20">
-                              Default
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-on-surface-variant">
+                              <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                              <span>Default</span>
                             </span>
                           )}
                         </div>
@@ -565,7 +571,9 @@ export default function ProductsPage() {
               </div>
               <button
                 onClick={() => setAddModalOpen(false)}
-                className="p-1 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition"
+                className="p-1 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition cursor-pointer"
+                type="button"
+                aria-label="Close"
               >
                 <X size={18} />
               </button>
@@ -574,14 +582,14 @@ export default function ProductsPage() {
             <form onSubmit={handleAddSubmit} className="space-y-4 text-xs sm:text-sm">
               <div>
                 <label className="block text-on-surface font-semibold mb-1">
-                  Product ID / SKU <span className="text-rose-500">*</span>
+                  External ID <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
                   required
                   value={newProductId}
                   onChange={(e) => setNewProductId(e.target.value)}
-                  placeholder="e.g. PRD-109 or SKU-884"
+                  placeholder="e.g. EXT-109"
                   className="w-full px-3.5 py-2 rounded-xl bg-surface-container-low border border-outline-variant/30 text-on-surface font-mono font-medium focus:outline-none focus:ring-2 focus:ring-[#9a55ff]/30"
                 />
               </div>
@@ -671,7 +679,9 @@ export default function ProductsPage() {
               </div>
               <button
                 onClick={() => setEditingProduct(null)}
-                className="p-1 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition"
+                className="p-1 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition cursor-pointer"
+                type="button"
+                aria-label="Close"
               >
                 <X size={18} />
               </button>
@@ -680,7 +690,7 @@ export default function ProductsPage() {
             <form onSubmit={handleEditSubmit} className="space-y-4 text-xs sm:text-sm">
               <div>
                 <label className="block text-on-surface font-semibold mb-1">
-                  Product ID / SKU <span className="text-rose-500">*</span>
+                  External ID <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"

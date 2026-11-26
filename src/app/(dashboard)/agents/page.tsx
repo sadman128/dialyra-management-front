@@ -6,7 +6,6 @@ import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import {
   Users,
   Plus,
-  ChevronRight,
   CheckCircle2,
   PhoneCall,
   Key,
@@ -184,22 +183,12 @@ export default function AgentsPage() {
     <div className="flex flex-col w-full space-y-6 pb-16">
       {/* 1. Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-on-surface-variant/70 mb-1">
-            <span>Dashboard</span>
-            <ChevronRight size={13} />
-            <span className="text-[#9a55ff] font-bold">Agents</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-on-surface flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
-              <Users size={20} />
-            </span>
-            Agents
-          </h1>
-          <p className="text-sm text-on-surface-variant mt-1 font-medium">
-            Manage call center operators and credentials.
-          </p>
-        </div>
+        <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-on-surface flex items-center gap-3">
+          <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
+            <Users size={20} />
+          </span>
+          Agents
+        </h1>
 
         <button
           onClick={() => setAddModalOpen(true)}

@@ -17,7 +17,6 @@ import {
   EyeOff,
   ShoppingBag,
   ExternalLink,
-  ChevronRight,
   ChevronDown,
   X,
 } from "lucide-react";
@@ -94,26 +93,17 @@ export default function BusinessesPage() {
     <div className="flex flex-col w-full space-y-6 pb-16">
       {/* 1. Header Row */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-on-surface-variant/70 mb-1">
-            <span>Dashboard</span>
-            <ChevronRight size={13} />
-            <span className="text-[#9a55ff] font-bold">Businesses</span>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl text-on-surface tracking-tight font-extrabold flex items-center gap-3">
-              <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
-                <Building2 size={20} />
-              </span>
-              Businesses
-            </h1>
-            <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold badge-inverse-primary">
-              {businesses.length} Active
+        <div className="flex items-center gap-3 flex-wrap">
+          <h1 className="text-2xl sm:text-3xl text-on-surface tracking-tight font-extrabold flex items-center gap-3">
+            <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
+              <Building2 size={20} />
             </span>
-          </div>
-          <p className="text-sm text-on-surface-variant mt-1 font-medium">
-            Manage connected businesses.
-          </p>
+            Businesses
+          </h1>
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
+            {businesses.length} Active
+          </span>
         </div>
 
         {/* Search & Create Button */}

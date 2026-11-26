@@ -6,7 +6,6 @@ import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import {
   PhoneCall,
   Plus,
-  ChevronRight,
   Network,
   Users,
   CheckCircle2,
@@ -136,22 +135,12 @@ export default function ExtensionsPage() {
     <div className="flex flex-col w-full space-y-6 pb-16">
       {/* 1. Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-on-surface-variant/70 mb-1">
-            <span>Dashboard</span>
-            <ChevronRight size={13} />
-            <span className="text-[#9a55ff] font-bold">Extensions</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-on-surface flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
-              <PhoneCall size={20} />
-            </span>
-            Extensions
-          </h1>
-          <p className="text-sm text-on-surface-variant mt-1 font-medium">
-            Internal routing numbers for agents and queues.
-          </p>
-        </div>
+        <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-on-surface flex items-center gap-3">
+          <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
+            <PhoneCall size={20} />
+          </span>
+          Extensions
+        </h1>
 
         <button
           onClick={() => setCreateModalOpen(true)}

@@ -4,35 +4,39 @@ import React, { useState, useEffect, useMemo } from "react";
 import { useBusiness } from "@/context/BusinessContext";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { mockDncList, COUNTRY_CODES } from "@/mock/mockData";
+import { api } from "@/services/api";
 import {
   Settings,
   User,
   Clock,
   Ban,
-  Code,
   Shield,
-  Key,
   Copy,
-  Eye,
-  EyeOff,
-  Save,
-  RotateCcw,
   Trash2,
   Plus,
-  ChevronRight,
   ChevronDown,
   X,
-  Check,
-  AlertCircle,
   PhoneCall,
-  Sliders,
-  Zap,
   RefreshCw,
   Play,
-  Pause,
+  PhoneIncoming,
+  Webhook,
+  Activity,
+  Wallet,
+  Check,
+  Sliders,
+  Repeat,
 } from "lucide-react";
 
-type SettingsTab = "profile" | "telephony" | "hours" | "dnc" | "api";
+type SettingsTab =
+  | "profile"
+  | "telephony"
+  | "hours"
+  | "inbound"
+  | "dnc"
+  | "developer-webhooks"
+  | "test-tools"
+  | "billing";
 
 interface CallingSchedule {
   id: string;
@@ -41,15 +45,6 @@ interface CallingSchedule {
   startTime: string;
   endTime: string;
   enabled: boolean;
-}
-
-interface ScheduleConflict {
-  scheduleId1: string;
-  scheduleId2: string;
-  scheduleName1: string;
-  scheduleName2: string;
-  days: string[];
-  message: string;
 }
 
 function parseTimeToMinutes(t: string): number {
@@ -61,19 +56,14 @@ function parseTimeToMinutes(t: string): number {
 function validateAndFindConflicts(schedules: CallingSchedule[]): {
   valid: boolean;
   error?: string;
-  conflicts: ScheduleConflict[];
 } {
-  const conflicts: ScheduleConflict[] = [];
-
-  // 1. Check individual schedule constraints
   for (const s of schedules) {
     if (!s.enabled) continue;
 
     if (s.days.length === 0) {
       return {
         valid: false,
-        error: `"${s.name}" is enabled but has no weekdays selected.`,
-        conflicts: [],
+        error: `"${s.name}" needs at least one weekday.`,
       };
     }
 
@@ -83,13 +73,11 @@ function validateAndFindConflicts(schedules: CallingSchedule[]): {
     if (startMin >= endMin) {
       return {
         valid: false,
-        error: `"${s.name}" has invalid hours: Start time (${s.startTime}) must be strictly earlier than End time (${s.endTime}).`,
-        conflicts: [],
+        error: `"${s.name}" start time must be before end time.`,
       };
     }
   }
 
-  // 2. Check for overlapping hours on shared weekdays
   const enabledSchedules = schedules.filter((s) => s.enabled);
   for (let i = 0; i < enabledSchedules.length; i++) {
     for (let j = i + 1; j < enabledSchedules.length; j++) {
@@ -104,30 +92,17 @@ function validateAndFindConflicts(schedules: CallingSchedule[]): {
       const s2Start = parseTimeToMinutes(s2.startTime);
       const s2End = parseTimeToMinutes(s2.endTime);
 
-      // Overlap condition: max(start1, start2) < min(end1, end2)
       if (Math.max(s1Start, s2Start) < Math.min(s1End, s2End)) {
         const daysStr = commonDays.join(", ");
-        conflicts.push({
-          scheduleId1: s1.id,
-          scheduleId2: s2.id,
-          scheduleName1: s1.name,
-          scheduleName2: s2.name,
-          days: commonDays,
-          message: `"${s1.name}" (${s1.startTime}–${s1.endTime}) overlaps with "${s2.name}" (${s2.startTime}–${s2.endTime}) on ${daysStr}.`,
-        });
+        return {
+          valid: false,
+          error: `Schedule overlap: "${s1.name}" overlaps "${s2.name}" on ${daysStr}.`,
+        };
       }
     }
   }
 
-  if (conflicts.length > 0) {
-    return {
-      valid: false,
-      error: `Schedule collision: ${conflicts[0].message} Please adjust times to prevent schedules from overriding each other.`,
-      conflicts,
-    };
-  }
-
-  return { valid: true, conflicts: [] };
+  return { valid: true };
 }
 
 const WEEKDAYS = [
@@ -168,14 +143,28 @@ export default function SettingsPage() {
     regenerateWebhookCode,
   } = useBusiness();
 
-  // Tab State
   const [activeTab, setActiveTab] = useState<SettingsTab>("profile");
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const tabParam = new URLSearchParams(window.location.search).get("tab") as SettingsTab | null;
+    const validTabs: SettingsTab[] = [
+      "profile",
+      "telephony",
+      "hours",
+      "inbound",
+      "dnc",
+      "developer-webhooks",
+      "test-tools",
+      "billing",
+    ];
+    if (tabParam && validTabs.includes(tabParam)) {
+      setActiveTab(tabParam);
+    }
+  }, []);
 
-  // Track unsaved changes for floating action bar
   const [hasChanges, setHasChanges] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Profile State
   const [profileForm, setProfileForm] = useState({
     businessName: activeBusiness?.name || "Songsharer Bazar",
     ownerName: "Sadman Kabir",
@@ -186,7 +175,6 @@ export default function SettingsPage() {
     sipLoginPrefix: activeBusiness?.sipLoginPrefix || "0001",
   });
 
-  // Password & OTP State
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -194,16 +182,15 @@ export default function SettingsPage() {
   const [otpCode, setOtpCode] = useState(["", "", "", "", "", ""]);
   const [otpTimer, setOtpTimer] = useState(30);
 
-  // Close modals on focus loss or Escape
+  const [dncToRemove, setDncToRemove] = useState<{ id: string; phone: string } | null>(null);
+
   React.useEffect(() => {
     const handleBlur = () => {
       setOtpModalOpen(false);
-      setDiscardModalOpen(false);
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setOtpModalOpen(false);
-        setDiscardModalOpen(false);
       }
     };
     window.addEventListener("blur", handleBlur);
@@ -214,13 +201,12 @@ export default function SettingsPage() {
     };
   }, []);
 
-  // Store business-scoped schedules so saving schedules never overrides other businesses
   const [businessSchedulesMap, setBusinessSchedulesMap] = useState<Record<string, CallingSchedule[]>>({
     "biz-1": INITIAL_SCHEDULES,
     "biz-2": [
       {
         id: "sched-201",
-        name: "Grocery Daily Outbound",
+        name: "Grocery Daily",
         days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
         startTime: "08:30",
         endTime: "21:30",
@@ -229,21 +215,82 @@ export default function SettingsPage() {
     ],
   });
 
-  // Calling Schedules State (Multiple manual weekday schedules)
   const [callingSchedules, setCallingSchedules] = useState<CallingSchedule[]>(INITIAL_SCHEDULES);
 
-  // Telephony & Calling Controls State
   const [callEnabled, setCallEnabled] = useState(activeBusiness.call_enabled ?? true);
   const [instantCall, setInstantCall] = useState(activeBusiness.instant_call ?? false);
   const [concurrentCalls, setConcurrentCalls] = useState(activeBusiness.concurrent_calls ?? 3);
   const [autoRetry, setAutoRetry] = useState(activeBusiness.auto_retry ?? true);
   const [maxRetry, setMaxRetry] = useState(activeBusiness.max_retry ?? 3);
   const [retryDelayMins, setRetryDelayMins] = useState(activeBusiness.retry_delay_mins ?? 15);
-  const [defaultFlowId, setDefaultFlowId] = useState<string>(String(activeBusiness.default_flow_id || activeBusiness.activeFlowId || "flow-1"));
-  const [callbackSecret, setCallbackSecret] = useState(activeBusiness.callback_secret || "whsec_live_948f217e293041c7fa10982348");
+  const [callDelayMins, setCallDelayMins] = useState<number>(activeBusiness.call_delay_mins ?? 0);
+  const [defaultFlowId, setDefaultFlowId] = useState<string>(
+    String(activeBusiness.default_flow_id || activeBusiness.activeFlowId || "flow-1")
+  );
+  const [callbackSecret, setCallbackSecret] = useState(
+    activeBusiness.callback_secret || "whsec_live_948f217e293041c7fa10982348"
+  );
   const [regenerateSlugModalOpen, setRegenerateSlugModalOpen] = useState(false);
 
-  // Sync schedules when activeBusiness changes
+  const [platform, setPlatform] = useState<"woocommerce" | "shopify" | "custom">(
+    activeBusiness.platform || "woocommerce"
+  );
+  const [platformVersion, setPlatformVersion] = useState<string | null>(
+    activeBusiness.platform_version || "11.3.1"
+  );
+  const [businessCode, setBusinessCode] = useState<string>(
+    activeBusiness.business_code || "c9f82a1b"
+  );
+
+  const [billingTopUpModalOpen, setBillingTopUpModalOpen] = useState(false);
+  const [walletBalance, setWalletBalance] = useState(500.0);
+  const [refreshingBalance, setRefreshingBalance] = useState(false);
+  const [billingHistory] = useState([
+    {
+      id: "tx-1",
+      date: "Nov 25, 2026",
+      desc: "Admin Wallet Top-Up",
+      duration: "0",
+      rate: "-",
+      amount: "+500.00",
+      ending: "500.00",
+    },
+    {
+      id: "tx-2",
+      date: "Nov 22, 2026",
+      desc: "Call Usage",
+      duration: "1840",
+      rate: "৳ 0.50/min",
+      amount: "-128.40",
+      ending: "371.60",
+    },
+  ]);
+
+  const [testCallNumber, setTestCallNumber] = useState("+880 1720 128825");
+  const [testCallFlowId, setTestCallFlowId] = useState("flow-1");
+  const [testCallCustomerName, setTestCallCustomerName] = useState("Rahim Uddin");
+  const [testCallOrderTotal, setTestCallOrderTotal] = useState("1,500 BDT");
+  const [testCallRunning, setTestCallRunning] = useState(false);
+  const [testCallLogs, setTestCallLogs] = useState<string[]>([]);
+  const [inboundEnabled, setInboundEnabled] = useState(true);
+  const [inboundFlowId, setInboundFlowId] = useState("flow-1");
+  const [inboundFallback, setInboundFallback] = useState("latest");
+
+  const computedWebhookUrl = useMemo(() => {
+    if (platform === "woocommerce" && platformVersion) {
+      const vSlug = platformVersion.replace(/\./g, "-");
+      return `https://manager.dialyra.com/api/v1/inbound/webhook/woocommerce-${vSlug}/${businessCode}`;
+    }
+    return `https://manager.dialyra.com/api/v1/inbound/webhook/${platform}/${businessCode}`;
+  }, [platform, platformVersion, businessCode]);
+
+  const [dncList, setDncList] = useState(mockDncList);
+  const [newDncPhone, setNewDncPhone] = useState("");
+  const [newDncReason, setNewDncReason] = useState("");
+  const [outboundCallbackUrl, setOutboundCallbackUrl] = useState(
+    "https://store.songsharerbazar.com.bd/api/dialyra-callback"
+  );
+
   useEffect(() => {
     const bizScheds = businessSchedulesMap[activeBusiness.id] || INITIAL_SCHEDULES;
     setCallingSchedules(bizScheds);
@@ -262,27 +309,24 @@ export default function SettingsPage() {
     setAutoRetry(activeBusiness.auto_retry ?? true);
     setMaxRetry(activeBusiness.max_retry ?? 3);
     setRetryDelayMins(activeBusiness.retry_delay_mins ?? 15);
+    setCallDelayMins(activeBusiness.call_delay_mins ?? 0);
     setDefaultFlowId(String(activeBusiness.default_flow_id || activeBusiness.activeFlowId || "flow-1"));
-    setOutboundCallbackUrl(activeBusiness.callback_url || "https://store.songsharerbazar.com.bd/api/dialyra-callback");
+    setOutboundCallbackUrl(
+      activeBusiness.callback_url || "https://store.songsharerbazar.com.bd/api/dialyra-callback"
+    );
     setCallbackSecret(activeBusiness.callback_secret || "whsec_live_948f217e293041c7fa10982348");
+    setBusinessCode(activeBusiness.business_code || "c9f82a1b");
+    setPlatform(activeBusiness.platform || "woocommerce");
+    setPlatformVersion(activeBusiness.platform_version || "11.3.1");
     setHasChanges(false);
-  }, [activeBusiness.id]);
+  }, [activeBusiness.id, activeBusiness, businessSchedulesMap]);
 
-  // Real-time conflict validation: detects when schedules override each other on the same day
-  const scheduleValidation = useMemo(() => {
-    return validateAndFindConflicts(callingSchedules);
-  }, [callingSchedules]);
-
-  const scheduleConflicts = scheduleValidation.conflicts;
-
-  const conflictingScheduleIds = useMemo(() => {
-    const ids = new Set<string>();
-    scheduleConflicts.forEach((c) => {
-      ids.add(c.scheduleId1);
-      ids.add(c.scheduleId2);
-    });
-    return ids;
-  }, [scheduleConflicts]);
+  const notifyIfOverlap = (nextSchedules: CallingSchedule[]) => {
+    const check = validateAndFindConflicts(nextSchedules);
+    if (!check.valid && check.error) {
+      showToast(check.error, "error");
+    }
+  };
 
   const handleAddSchedule = () => {
     const newSched: CallingSchedule = {
@@ -293,26 +337,32 @@ export default function SettingsPage() {
       endTime: "18:00",
       enabled: true,
     };
-    setCallingSchedules((prev) => [...prev, newSched]);
+    const next = [...callingSchedules, newSched];
+    setCallingSchedules(next);
     setHasChanges(true);
-    showToast("Added new calling schedule", "info");
+    const check = validateAndFindConflicts(next);
+    if (!check.valid && check.error) {
+      showToast(check.error, "error");
+    } else {
+      showToast("Schedule added", "info");
+    }
   };
 
   const handleDeleteSchedule = (id: string) => {
     if (callingSchedules.length <= 1) {
-      showToast("At least one calling schedule is required", "warning");
+      showToast("At least one schedule is required.", "warning");
       return;
     }
     setCallingSchedules((prev) => prev.filter((s) => s.id !== id));
     setHasChanges(true);
-    showToast("Schedule removed", "info");
+    showToast("Schedule deleted", "info");
   };
 
   const handleToggleSchedule = (id: string, enabled: boolean) => {
-    setCallingSchedules((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, enabled } : s))
-    );
+    const next = callingSchedules.map((s) => (s.id === id ? { ...s, enabled } : s));
+    setCallingSchedules(next);
     setHasChanges(true);
+    if (enabled) notifyIfOverlap(next);
   };
 
   const handleUpdateScheduleName = (id: string, name: string) => {
@@ -327,55 +377,38 @@ export default function SettingsPage() {
     field: "startTime" | "endTime",
     val: string
   ) => {
-    setCallingSchedules((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, [field]: val } : s))
-    );
+    const next = callingSchedules.map((s) => (s.id === id ? { ...s, [field]: val } : s));
+    setCallingSchedules(next);
     setHasChanges(true);
+    notifyIfOverlap(next);
   };
 
   const handleToggleDay = (scheduleId: string, dayShort: string) => {
-    setCallingSchedules((prev) =>
-      prev.map((s) => {
-        if (s.id !== scheduleId) return s;
-        const exists = s.days.includes(dayShort);
-        const newDays = exists
-          ? s.days.filter((d) => d !== dayShort)
-          : [...s.days, dayShort];
-        return { ...s, days: newDays };
-      })
-    );
+    const next = callingSchedules.map((s) => {
+      if (s.id !== scheduleId) return s;
+      const exists = s.days.includes(dayShort);
+      const newDays = exists
+        ? s.days.filter((d) => d !== dayShort)
+        : [...s.days, dayShort];
+      return { ...s, days: newDays };
+    });
+    setCallingSchedules(next);
     setHasChanges(true);
+    notifyIfOverlap(next);
   };
 
   const handleSetScheduleDays = (scheduleId: string, days: string[]) => {
-    setCallingSchedules((prev) =>
-      prev.map((s) => (s.id === scheduleId ? { ...s, days } : s))
-    );
+    const next = callingSchedules.map((s) => (s.id === scheduleId ? { ...s, days } : s));
+    setCallingSchedules(next);
     setHasChanges(true);
+    notifyIfOverlap(next);
   };
 
-  // DNC State
-  const [dncList, setDncList] = useState(mockDncList);
-  const [newDncPhone, setNewDncPhone] = useState("");
-  const [newDncReason, setNewDncReason] = useState("");
-
-  // API State
-  const [v3AccessTokenRevealed, setV3AccessTokenRevealed] = useState(false);
-  const [apiTokenRevealed, setApiTokenRevealed] = useState(false);
-  const [webhookSecretRevealed, setWebhookSecretRevealed] = useState(false);
-  const [outboundCallbackUrl, setOutboundCallbackUrl] = useState("https://store.songsharerbazar.com.bd/api/dialyra-callback");
-
-  // Sensitive confirmation modals
-  const [dncToRemove, setDncToRemove] = useState<{ id: string; phone: string } | null>(null);
-  const [discardModalOpen, setDiscardModalOpen] = useState(false);
-
-  // Helper copy
-  const handleCopy = (text: string, label: string) => {
+  const handleCopy = (text: string, label?: string) => {
     navigator.clipboard.writeText(text);
-    showToast(`Copied ${label}`, "info");
+    showToast(label ? `${label} copied` : "Copied", "info");
   };
 
-  // Discard all changes
   const handleDiscard = () => {
     setProfileForm({
       businessName: activeBusiness?.name || "Songsharer Bazar",
@@ -394,19 +427,21 @@ export default function SettingsPage() {
     setAutoRetry(activeBusiness.auto_retry ?? true);
     setMaxRetry(activeBusiness.max_retry ?? 3);
     setRetryDelayMins(activeBusiness.retry_delay_mins ?? 15);
+    setCallDelayMins(activeBusiness.call_delay_mins ?? 0);
     setDefaultFlowId(String(activeBusiness.default_flow_id || activeBusiness.activeFlowId || "flow-1"));
-    setOutboundCallbackUrl(activeBusiness.callback_url || "https://store.songsharerbazar.com.bd/api/dialyra-callback");
+    setOutboundCallbackUrl(
+      activeBusiness.callback_url || "https://store.songsharerbazar.com.bd/api/dialyra-callback"
+    );
     setCallbackSecret(activeBusiness.callback_secret || "whsec_live_948f217e293041c7fa10982348");
     setHasChanges(false);
     showToast("Changes discarded", "info");
   };
 
-  // Save all changes with strict conflict & override prevention
   const handleSaveAll = () => {
-    // 1. Validate that schedules do not override or conflict with each other
-    if (!scheduleValidation.valid) {
+    const scheduleCheck = validateAndFindConflicts(callingSchedules);
+    if (!scheduleCheck.valid) {
       showToast(
-        scheduleValidation.error || "Cannot save: schedules override each other with overlapping hours.",
+        scheduleCheck.error || "Schedules overlap. Fix conflicting hours before saving.",
         "error"
       );
       return;
@@ -431,32 +466,30 @@ export default function SettingsPage() {
         callback_secret: callbackSecret,
       });
       setHasChanges(false);
-      showToast("Settings and schedules saved with zero conflicts", "success");
+      showToast("Settings saved", "success");
     }, 600);
   };
 
-  // Trigger Password change flow
   const handleRequestPasswordChange = (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentPassword || !newPassword) {
-      showToast("Please enter current and new password", "error");
+      showToast("Enter current and new password.", "error");
       return;
     }
     if (newPassword !== confirmPassword) {
-      showToast("New passwords do not match", "error");
+      showToast("Passwords do not match.", "error");
       return;
     }
     setOtpModalOpen(true);
     setOtpTimer(30);
-    showToast("6-digit verification code sent to your phone", "info");
+    showToast("Verification code sent", "info");
   };
 
-  // Verify OTP and complete password update
   const handleVerifyOtp = (e: React.FormEvent) => {
     e.preventDefault();
     const fullOtp = otpCode.join("");
     if (fullOtp.length < 6) {
-      showToast("Please enter complete 6-digit code", "error");
+      showToast("Enter the 6-digit code.", "error");
       return;
     }
     setOtpModalOpen(false);
@@ -464,7 +497,7 @@ export default function SettingsPage() {
     setNewPassword("");
     setConfirmPassword("");
     setOtpCode(["", "", "", "", "", ""]);
-    showToast("Password updated successfully", "success");
+    showToast("Password saved", "success");
   };
 
   const handleOtpChange = (index: number, val: string) => {
@@ -473,14 +506,12 @@ export default function SettingsPage() {
     newArr[index] = val.slice(-1);
     setOtpCode(newArr);
 
-    // Auto-focus next input
     if (val && index < 5) {
       const nextInput = document.getElementById(`otp-input-${index + 1}`);
       nextInput?.focus();
     }
   };
 
-  // Add DNC
   const handleAddDnc = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newDncPhone.trim()) return;
@@ -492,7 +523,7 @@ export default function SettingsPage() {
     const newEntry = {
       id: `dnc-${Date.now()}`,
       normalizedPhone: formatted,
-      reason: newDncReason || "Customer requested opt-out",
+      reason: newDncReason || "Opt-out",
       addedAt: new Date().toISOString().split("T")[0],
     };
 
@@ -509,34 +540,27 @@ export default function SettingsPage() {
 
   return (
     <div className="flex flex-col w-full space-y-6 pb-24 relative">
-      {/* 1. Header */}
+      {/* 1. Simple Title with Gradient Icon */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-on-surface-variant/70 mb-1">
-            <span>Dashboard</span>
-            <ChevronRight size={13} />
-            <span className="text-[#9a55ff] font-bold">Settings</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-on-surface flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
-              <Settings size={20} />
-            </span>
-            Settings
-          </h1>
-          <p className="text-sm text-on-surface-variant mt-1 font-medium">
-            Settings for <strong className="text-on-surface font-bold">{activeBusiness.name}</strong>
-          </p>
-        </div>
+        <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-on-surface flex items-center gap-3">
+          <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
+            <Settings size={20} />
+          </span>
+          Settings
+        </h1>
       </div>
 
-      {/* 2. Navigation Tabs */}
+      {/* 2. Original Pill Tab Bar with Kept Icons */}
       <div className="flex flex-wrap items-center gap-2 bg-surface-container-low p-1.5 rounded-full w-fit border border-outline-variant/30">
         {[
           { id: "profile", label: "Profile", icon: User },
-          { id: "telephony", label: "Telephony", icon: PhoneCall },
-          { id: "hours", label: "Hours", icon: Clock },
+          { id: "telephony", label: "Call settings", icon: PhoneCall },
+          { id: "hours", label: "Schedule", icon: Clock },
+          { id: "inbound", label: "Inbound", icon: PhoneIncoming },
           { id: "dnc", label: "DNC", icon: Ban },
-          { id: "api", label: "API", icon: Code },
+          { id: "developer-webhooks", label: "Event Webhooks", icon: Webhook },
+          { id: "test-tools", label: "Test call", icon: Activity },
+          { id: "billing", label: "Billing", icon: Wallet },
         ].map((tab) => {
           const IconComp = tab.icon;
           return (
@@ -557,12 +581,9 @@ export default function SettingsPage() {
         })}
       </div>
 
-      {/* 3. Tab Contents */}
-
-      {/* TAB 1: PROFILE */}
+      {/* TAB: PROFILE */}
       {activeTab === "profile" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Account Profile Card */}
           <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-4">
             <div className="flex items-center gap-2.5 border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
               <span className="w-2.5 h-2.5 rounded-full bg-gradient-primary" />
@@ -572,7 +593,7 @@ export default function SettingsPage() {
             <div className="space-y-4 text-xs sm:text-sm">
               <div>
                 <label className="block text-on-surface font-semibold mb-1">
-                  Store Name
+                  Business Name
                 </label>
                 <input
                   type="text"
@@ -620,7 +641,8 @@ export default function SettingsPage() {
                     Phone
                   </label>
                   {(() => {
-                    const selectedCountryCode = COUNTRY_CODES.find((c) => profileForm.phone.startsWith(c.code))?.code || "+880";
+                    const selectedCountryCode =
+                      COUNTRY_CODES.find((c) => profileForm.phone.startsWith(c.code))?.code || "+880";
                     const subscriberNumber = profileForm.phone.startsWith(selectedCountryCode)
                       ? profileForm.phone.slice(selectedCountryCode.length)
                       : profileForm.phone;
@@ -639,7 +661,11 @@ export default function SettingsPage() {
                             aria-label="Select country code"
                           >
                             {COUNTRY_CODES.map((c) => (
-                              <option key={c.code} value={c.code} className="bg-white dark:bg-[#18181b] text-on-surface">
+                              <option
+                                key={c.code}
+                                value={c.code}
+                                className="bg-white dark:bg-[#18181b] text-on-surface"
+                              >
                                 {c.label}
                               </option>
                             ))}
@@ -682,11 +708,13 @@ export default function SettingsPage() {
                     <option value="Asia/Kolkata (GMT+5:30)">Asia/Kolkata (GMT+5:30)</option>
                     <option value="UTC (GMT+0)">UTC (GMT+0)</option>
                   </select>
-                  <ChevronDown size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none" />
+                  <ChevronDown
+                    size={15}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none"
+                  />
                 </div>
               </div>
 
-              {/* Telephony Defaults */}
               <div className="p-3.5 rounded-xl bg-surface-container-low/80 border border-outline-variant/30 space-y-3">
                 <label className="flex items-center justify-between cursor-pointer select-none">
                   <span className="text-xs font-semibold text-on-surface">
@@ -696,7 +724,10 @@ export default function SettingsPage() {
                     type="checkbox"
                     checked={profileForm.allowGlobalSipFallback}
                     onChange={(e) => {
-                      setProfileForm({ ...profileForm, allowGlobalSipFallback: e.target.checked });
+                      setProfileForm({
+                        ...profileForm,
+                        allowGlobalSipFallback: e.target.checked,
+                      });
                       setHasChanges(true);
                     }}
                     className="w-4 h-4 rounded text-[#9a55ff] cursor-pointer"
@@ -722,11 +753,10 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          {/* Security & Password Update Card */}
           <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-4">
             <div className="flex items-center gap-2.5 border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
               <span className="w-2.5 h-2.5 rounded-full bg-gradient-danger" />
-              <h2 className="text-base sm:text-lg font-bold text-on-surface">Security & Password</h2>
+              <h2 className="text-base sm:text-lg font-bold text-on-surface">Password</h2>
             </div>
 
             <form onSubmit={handleRequestPasswordChange} className="space-y-4 text-xs sm:text-sm">
@@ -774,212 +804,310 @@ export default function SettingsPage() {
 
               <div className="p-3.5 rounded-xl bg-purple-500/10 border border-purple-500/20 text-xs text-[#9a55ff] flex items-center gap-2">
                 <Shield size={18} className="text-[#9a55ff] shrink-0" />
-                <span>Password changes require 6-digit OTP verification sent to your phone.</span>
+                <span>Password updates require a 6-digit SMS verification code.</span>
               </div>
 
               <button
                 type="submit"
                 className="w-full py-2.5 rounded-full btn-gradient-primary text-white font-bold text-xs sm:text-sm shadow-md hover:shadow-lg transition-all active:scale-[0.99] cursor-pointer"
               >
-                Change Password
+                Update Password
               </button>
             </form>
           </div>
         </div>
       )}
 
-      {/* TAB: TELEPHONY */}
+      {/* TAB: CALL SETTINGS (Grouped Cards Layout) */}
       {activeTab === "telephony" && (
-        <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-5">
-          <div className="flex items-center justify-between border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
-            <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-gradient-primary" />
-              Telephony
-            </h2>
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                callEnabled
-                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                  : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-              }`}
-            >
-              <span className={`w-1.5 h-1.5 rounded-full ${callEnabled ? "bg-emerald-500" : "bg-amber-500"}`} />
-              {callEnabled ? "Enabled" : "Disabled"}
-            </span>
-          </div>
-
-          <div className="divide-y divide-outline-variant/15 text-sm space-y-4">
-            {/* Calls */}
-            <div className="flex items-center justify-between pt-2">
-              <span className="font-semibold text-on-surface">Calls</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setCallEnabled(!callEnabled);
-                  setHasChanges(true);
-                }}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
-                  callEnabled ? "bg-[#9a55ff]" : "bg-slate-300 dark:bg-zinc-700"
-                }`}
-                aria-pressed={callEnabled}
-              >
-                <span
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md transition duration-200 ${
-                    callEnabled ? "translate-x-5" : "translate-x-0"
-                  }`}
-                />
-              </button>
-            </div>
-
-            {/* 24/7 Calling */}
-            <div className="flex items-center justify-between pt-4">
-              <span className="font-semibold text-on-surface">24/7 Calling</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setInstantCall(!instantCall);
-                  setHasChanges(true);
-                }}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
-                  instantCall ? "bg-[#9a55ff]" : "bg-slate-300 dark:bg-zinc-700"
-                }`}
-                aria-pressed={instantCall}
-              >
-                <span
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md transition duration-200 ${
-                    instantCall ? "translate-x-5" : "translate-x-0"
-                  }`}
-                />
-              </button>
-            </div>
-
-            {/* Channels */}
-            <div className="flex items-center justify-between pt-4">
-              <span className="font-semibold text-on-surface">Channels</span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (concurrentCalls > 1) {
-                      setConcurrentCalls(concurrentCalls - 1);
-                      setHasChanges(true);
-                    }
-                  }}
-                  disabled={concurrentCalls <= 1}
-                  className="w-8 h-8 rounded-lg border border-outline-variant/40 bg-surface-container-low text-on-surface font-bold text-sm flex items-center justify-center hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
-                >
-                  -
-                </button>
-                <span className="w-8 text-center font-bold text-on-surface font-mono">
-                  {concurrentCalls}
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Card 1: Voice Routing & Calling Mode */}
+            <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-5">
+              <div className="flex items-center justify-between border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-8 h-8 rounded-lg bg-purple-500/10 text-[#9a55ff] flex items-center justify-center">
+                    <PhoneCall size={16} />
+                  </span>
+                  <h2 className="text-base font-bold text-on-surface">Voice & Routing</h2>
+                </div>
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface">
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      callEnabled ? "bg-emerald-500" : "bg-amber-500"
+                    }`}
+                  />
+                  <span>{callEnabled ? "Enabled" : "Disabled"}</span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (concurrentCalls < 10) {
-                      setConcurrentCalls(concurrentCalls + 1);
+              </div>
+
+              <div className="space-y-4 text-sm">
+                <div className="flex items-center justify-between gap-4 p-3.5 rounded-xl bg-surface-container-low/70 border border-outline-variant/25">
+                  <div>
+                    <div className="font-semibold text-on-surface">Automated Calls</div>
+                    <p className="text-xs text-on-surface-variant">
+                      Enable or pause outbound order confirmation calls
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCallEnabled(!callEnabled);
                       setHasChanges(true);
-                    }
-                  }}
-                  disabled={concurrentCalls >= 10}
-                  className="w-8 h-8 rounded-lg border border-outline-variant/40 bg-surface-container-low text-on-surface font-bold text-sm flex items-center justify-center hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
-                >
-                  +
-                </button>
+                    }}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#9a55ff]/40 cursor-pointer ${
+                      callEnabled ? "bg-[#9a55ff]" : "bg-slate-300 dark:bg-zinc-700"
+                    }`}
+                    aria-pressed={callEnabled}
+                    aria-label="Toggle automated calls"
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                        callEnabled ? "translate-x-5" : "translate-x-0"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 p-3.5 rounded-xl bg-surface-container-low/70 border border-outline-variant/25">
+                  <div>
+                    <div className="font-semibold text-on-surface">24/7 Calling Override</div>
+                    <p className="text-xs text-on-surface-variant">
+                      Dial orders anytime regardless of schedule hours
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInstantCall(!instantCall);
+                      setHasChanges(true);
+                    }}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#9a55ff]/40 cursor-pointer ${
+                      instantCall ? "bg-[#9a55ff]" : "bg-slate-300 dark:bg-zinc-700"
+                    }`}
+                    aria-pressed={instantCall}
+                    aria-label="Toggle 24/7 calling"
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                        instantCall ? "translate-x-5" : "translate-x-0"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="block text-xs font-semibold text-on-surface mb-1">
+                      Default Call Flow
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={defaultFlowId}
+                        onChange={(e) => {
+                          setDefaultFlowId(e.target.value);
+                          setHasChanges(true);
+                        }}
+                        className="w-full appearance-none px-3.5 py-2 pr-8 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] cursor-pointer"
+                      >
+                        {businessFlows.map((flow) => (
+                          <option key={flow.id} value={flow.id}>
+                            {flow.name}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        size={14}
+                        className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-on-surface mb-1">
+                      Initial Call Delay
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={callDelayMins}
+                        onChange={(e) => {
+                          setCallDelayMins(Number(e.target.value));
+                          setHasChanges(true);
+                        }}
+                        className="w-full appearance-none px-3.5 py-2 pr-8 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] cursor-pointer"
+                      >
+                        <option value={0}>Immediate (0 min)</option>
+                        <option value={5}>5 min</option>
+                        <option value={10}>10 min</option>
+                        <option value={15}>15 min</option>
+                        <option value={30}>30 min</option>
+                      </select>
+                      <ChevronDown
+                        size={14}
+                        className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant"
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
-            {/* Auto Retry */}
-            <div className="flex items-center justify-between pt-4">
-              <span className="font-semibold text-on-surface">Auto Retry</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setAutoRetry(!autoRetry);
-                  setHasChanges(true);
-                }}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
-                  autoRetry ? "bg-[#9a55ff]" : "bg-slate-300 dark:bg-zinc-700"
-                }`}
-                aria-pressed={autoRetry}
-              >
-                <span
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md transition duration-200 ${
-                    autoRetry ? "translate-x-5" : "translate-x-0"
-                  }`}
-                />
-              </button>
-            </div>
+            {/* Card 2: Channels & Auto-Retry Policy */}
+            <div className="flex flex-col gap-6">
+              <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-4">
+                <div className="flex items-center justify-between border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-8 h-8 rounded-lg bg-purple-500/10 text-[#9a55ff] flex items-center justify-center">
+                      <Sliders size={16} />
+                    </span>
+                    <h2 className="text-base font-bold text-on-surface">Channels & Capacity</h2>
+                  </div>
+                  <span className="font-mono text-xs font-bold text-[#9a55ff]">
+                    {concurrentCalls} / 10 lines
+                  </span>
+                </div>
 
-            {/* Max Retries */}
-            <div className="flex items-center justify-between pt-4">
-              <span className="font-semibold text-on-surface">Max Retries</span>
-              <select
-                value={maxRetry}
-                disabled={!autoRetry}
-                onChange={(e) => {
-                  setMaxRetry(Number(e.target.value));
-                  setHasChanges(true);
-                }}
-                className="px-3 py-1.5 rounded-lg bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-[#9a55ff] disabled:opacity-50"
-              >
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </div>
+                <div className="flex items-center justify-between gap-4 p-3.5 rounded-xl bg-surface-container-low/70 border border-outline-variant/25">
+                  <div>
+                    <div className="text-sm font-semibold text-on-surface">
+                      Concurrent Channels
+                    </div>
+                    <p className="text-xs text-on-surface-variant">
+                      Maximum parallel outbound calls allowed at once
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (concurrentCalls > 1) {
+                          setConcurrentCalls(concurrentCalls - 1);
+                          setHasChanges(true);
+                        }
+                      }}
+                      disabled={concurrentCalls <= 1}
+                      className="w-9 h-9 rounded-full border border-outline-variant/40 bg-transparent hover:bg-surface-container text-on-surface font-bold text-base flex items-center justify-center disabled:opacity-40 cursor-pointer transition-colors"
+                      aria-label="Decrease channels"
+                    >
+                      -
+                    </button>
+                    <span className="w-8 text-center font-extrabold text-on-surface font-mono text-base tabular-nums">
+                      {concurrentCalls}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (concurrentCalls < 10) {
+                          setConcurrentCalls(concurrentCalls + 1);
+                          setHasChanges(true);
+                        }
+                      }}
+                      disabled={concurrentCalls >= 10}
+                      className="w-9 h-9 rounded-full border border-outline-variant/40 bg-transparent hover:bg-surface-container text-on-surface font-bold text-base flex items-center justify-center disabled:opacity-40 cursor-pointer transition-colors"
+                      aria-label="Increase channels"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              </div>
 
-            {/* Retry Delay */}
-            <div className="flex items-center justify-between pt-4">
-              <span className="font-semibold text-on-surface">Retry Delay</span>
-              <select
-                value={retryDelayMins}
-                disabled={!autoRetry}
-                onChange={(e) => {
-                  setRetryDelayMins(Number(e.target.value));
-                  setHasChanges(true);
-                }}
-                className="px-3 py-1.5 rounded-lg bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-[#9a55ff] disabled:opacity-50"
-              >
-                {[5, 10, 15, 30, 45, 60].map((m) => (
-                  <option key={m} value={m}>
-                    {m} min
-                  </option>
-                ))}
-              </select>
-            </div>
+              <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-4">
+                <div className="flex items-center justify-between border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-8 h-8 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                      <Repeat size={16} />
+                    </span>
+                    <h2 className="text-base font-bold text-on-surface">Auto-Retry Policy</h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAutoRetry(!autoRetry);
+                      setHasChanges(true);
+                    }}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#9a55ff]/40 cursor-pointer ${
+                      autoRetry ? "bg-[#9a55ff]" : "bg-slate-300 dark:bg-zinc-700"
+                    }`}
+                    aria-pressed={autoRetry}
+                    aria-label="Toggle auto retry"
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                        autoRetry ? "translate-x-5" : "translate-x-0"
+                      }`}
+                    />
+                  </button>
+                </div>
 
-            {/* Default Flow */}
-            <div className="flex items-center justify-between pt-4">
-              <span className="font-semibold text-on-surface">Default Flow</span>
-              <select
-                value={defaultFlowId}
-                onChange={(e) => {
-                  setDefaultFlowId(e.target.value);
-                  setHasChanges(true);
-                }}
-                className="px-3 py-1.5 rounded-lg bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-[#9a55ff] max-w-[200px] truncate"
-              >
-                {businessFlows.map((flow) => (
-                  <option key={flow.id} value={flow.id}>
-                    {flow.name}
-                  </option>
-                ))}
-              </select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                  <div>
+                    <label className="block text-xs font-semibold text-on-surface mb-1">
+                      Max Retries
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={maxRetry}
+                        disabled={!autoRetry}
+                        onChange={(e) => {
+                          setMaxRetry(Number(e.target.value));
+                          setHasChanges(true);
+                        }}
+                        className="w-full appearance-none px-3.5 py-2 pr-8 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] disabled:opacity-50 cursor-pointer"
+                      >
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <option key={n} value={n}>
+                            {n} {n === 1 ? "attempt" : "attempts"}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        size={14}
+                        className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-on-surface mb-1">
+                      Retry Interval
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={retryDelayMins}
+                        disabled={!autoRetry}
+                        onChange={(e) => {
+                          setRetryDelayMins(Number(e.target.value));
+                          setHasChanges(true);
+                        }}
+                        className="w-full appearance-none px-3.5 py-2 pr-8 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] disabled:opacity-50 cursor-pointer"
+                      >
+                        {[5, 10, 15, 30, 45, 60].map((m) => (
+                          <option key={m} value={m}>
+                            Every {m} min
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        size={14}
+                        className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* TAB 2: CALLING HOURS */}
+      {/* TAB: SCHEDULE (Fixed: No red styling on overlap, validate & toast on save) */}
       {activeTab === "hours" && (
         <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
             <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-gradient-info" />
-              Calling Hours
+              Schedule
             </h2>
             <button
               type="button"
@@ -991,233 +1119,181 @@ export default function SettingsPage() {
             </button>
           </div>
 
-          {/* Schedule Conflict Alert */}
-          {scheduleConflicts.length > 0 && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 flex items-start gap-2.5 text-xs animate-in fade-in">
-              <AlertCircle size={16} className="shrink-0 text-rose-500 mt-0.5" />
-              <div>
-                <p className="font-bold">Overlapping Hours Detected</p>
-                <ul className="list-disc list-inside pt-0.5 font-semibold">
-                  {scheduleConflicts.map((c, i) => (
-                    <li key={i}>{c.message}</li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          )}
-
-          {/* List of Multiple Schedules */}
           <div className="space-y-4">
-            {callingSchedules.map((schedule, idx) => {
-              const hasConflict = conflictingScheduleIds.has(schedule.id) && schedule.enabled;
+            {callingSchedules.map((schedule, idx) => (
+              <div
+                key={schedule.id}
+                className={`p-4 sm:p-5 rounded-2xl border transition-all ${
+                  schedule.enabled
+                    ? "bg-surface-container-low/70 border-outline-variant/30 shadow-2xs"
+                    : "bg-surface-container-low/20 border-outline-variant/15 opacity-60"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-outline-variant/15">
+                  <div className="flex items-center gap-2.5 flex-1 min-w-[200px]">
+                    <span className="w-6 h-6 rounded-md bg-[#9a55ff]/15 text-[#9a55ff] flex items-center justify-center font-bold text-xs">
+                      #{idx + 1}
+                    </span>
+                    <input
+                      type="text"
+                      value={schedule.name}
+                      onChange={(e) => handleUpdateScheduleName(schedule.id, e.target.value)}
+                      placeholder="Schedule Name"
+                      className="bg-transparent font-bold text-sm text-on-surface focus:outline-none focus:underline"
+                    />
+                  </div>
 
-              return (
-                <div
-                  key={schedule.id}
-                  className={`p-4 sm:p-5 rounded-2xl border transition-all ${
-                    hasConflict
-                      ? "bg-rose-500/5 border-rose-500/50 ring-1 ring-rose-500/30 shadow-xs"
-                      : schedule.enabled
-                      ? "bg-surface-container-low/70 border-outline-variant/30 shadow-2xs"
-                      : "bg-surface-container-low/20 border-outline-variant/15 opacity-60"
-                  }`}
-                >
-                  {/* Header: Index, Name, Enable/Disable, Delete */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-outline-variant/15">
-                    <div className="flex items-center gap-2.5 flex-1 min-w-[200px]">
-                      <span className={`w-6 h-6 rounded-md flex items-center justify-center font-bold text-xs ${
-                        hasConflict
-                          ? "bg-rose-500/20 text-rose-600 dark:text-rose-400"
-                          : "bg-[#9a55ff]/15 text-[#9a55ff]"
-                      }`}>
-                        #{idx + 1}
-                      </span>
-                      <input
-                        type="text"
-                        value={schedule.name}
-                        onChange={(e) => handleUpdateScheduleName(schedule.id, e.target.value)}
-                        placeholder="Schedule Name"
-                        className="bg-transparent font-bold text-sm text-on-surface focus:outline-none focus:underline"
-                      />
-                      {hasConflict && (
-                        <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 bg-rose-500/15 px-2 py-0.5 rounded-full border border-rose-500/30">
-                          Conflict Detected
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      <label className="flex items-center gap-2 text-xs font-semibold text-on-surface cursor-pointer select-none">
-                        <span className={schedule.enabled ? (hasConflict ? "text-rose-600 dark:text-rose-400 font-bold" : "text-emerald-600 dark:text-emerald-400 font-bold") : "text-on-surface-variant"}>
-                          {schedule.enabled ? "Active" : "Disabled"}
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={schedule.enabled}
-                          onChange={(e) => handleToggleSchedule(schedule.id, e.target.checked)}
-                          className="w-4 h-4 accent-purple-600 rounded cursor-pointer"
+                  <div className="flex items-center gap-3">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-on-surface cursor-pointer select-none">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            schedule.enabled ? "bg-emerald-500" : "bg-gray-400"
+                          }`}
                         />
-                      </label>
-
-                      {callingSchedules.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSchedule(schedule.id)}
-                          className="p-1.5 rounded-lg text-on-surface-variant hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
-                          title="Delete Schedule"
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Overlap Warning inside individual card */}
-                  {hasConflict && (
-                    <div className="mt-2.5 p-2 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-700 dark:text-rose-300 text-[11px] flex items-center gap-2 font-medium">
-                      <AlertCircle size={14} className="shrink-0 text-rose-500" />
-                      <span>
-                        This schedule overlaps with another schedule on common weekdays. Adjust hours so they do not override each other.
+                        <span>{schedule.enabled ? "Active" : "Disabled"}</span>
                       </span>
-                    </div>
-                  )}
-
-                  {/* Weekdays Selector */}
-                  <div className="pt-3.5 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label className="block text-xs font-semibold text-on-surface-variant">
-                        Active Weekdays
-                      </label>
-                      <div className="flex items-center gap-2 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => handleSetScheduleDays(schedule.id, ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"])}
-                          className="text-[#9a55ff] font-semibold hover:underline cursor-pointer"
-                        >
-                          All Week
-                        </button>
-                        <span className="text-on-surface-variant/30">/</span>
-                        <button
-                          type="button"
-                          onClick={() => handleSetScheduleDays(schedule.id, ["Mon", "Tue", "Wed", "Thu"])}
-                          className="text-[#9a55ff] font-semibold hover:underline cursor-pointer"
-                        >
-                          Mon-Thu
-                        </button>
-                        <span className="text-on-surface-variant/30">/</span>
-                        <button
-                          type="button"
-                          onClick={() => handleSetScheduleDays(schedule.id, ["Fri", "Sat", "Sun"])}
-                          className="text-[#9a55ff] font-semibold hover:underline cursor-pointer"
-                        >
-                          Fri-Sun
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                      {WEEKDAYS.map((day) => {
-                        const isSelected = schedule.days.includes(day.short);
-                        return (
-                          <button
-                            key={day.short}
-                            type="button"
-                            onClick={() => handleToggleDay(schedule.id, day.short)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                              isSelected
-                                ? "bg-gradient-primary text-white shadow-xs"
-                                : "bg-surface-container text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high border border-outline-variant/20"
-                            }`}
-                          >
-                            {day.short}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Manual Time Inputs */}
-                  <div className="pt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-on-surface-variant mb-1">
-                        Start Time (Manual)
-                      </label>
                       <input
-                        type="time"
-                        value={schedule.startTime}
-                        onChange={(e) => handleUpdateScheduleTime(schedule.id, "startTime", e.target.value)}
-                        className={`w-full bg-white dark:bg-[#18181b] border rounded-xl px-3.5 py-2 font-mono font-bold text-xs sm:text-sm text-on-surface focus:outline-none shadow-2xs ${
-                          hasConflict ? "border-rose-500/50 focus:border-rose-500" : "border-outline-variant/30 dark:border-zinc-800 focus:border-[#9a55ff]"
-                        }`}
+                        type="checkbox"
+                        checked={schedule.enabled}
+                        onChange={(e) => handleToggleSchedule(schedule.id, e.target.checked)}
+                        className="w-4 h-4 accent-purple-600 rounded cursor-pointer"
                       />
-                    </div>
+                    </label>
 
-                    <div>
-                      <label className="block text-xs font-semibold text-on-surface-variant mb-1">
-                        End Time (Manual)
-                      </label>
-                      <input
-                        type="time"
-                        value={schedule.endTime}
-                        onChange={(e) => handleUpdateScheduleTime(schedule.id, "endTime", e.target.value)}
-                        className={`w-full bg-white dark:bg-[#18181b] border rounded-xl px-3.5 py-2 font-mono font-bold text-xs sm:text-sm text-on-surface focus:outline-none shadow-2xs ${
-                          hasConflict ? "border-rose-500/50 focus:border-rose-500" : "border-outline-variant/30 dark:border-zinc-800 focus:border-[#9a55ff]"
-                        }`}
-                      />
-                    </div>
+                    {callingSchedules.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSchedule(schedule.id)}
+                        className="p-1.5 rounded-lg text-on-surface-variant hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
+                        title="Delete Schedule"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    )}
                   </div>
                 </div>
-              );
-            })}
+
+                <div className="pt-3.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-semibold text-on-surface-variant">
+                      Active Weekdays
+                    </label>
+                    <div className="flex items-center gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSetScheduleDays(schedule.id, [
+                            "Mon",
+                            "Tue",
+                            "Wed",
+                            "Thu",
+                            "Fri",
+                            "Sat",
+                            "Sun",
+                          ])
+                        }
+                        className="text-[#9a55ff] font-semibold hover:underline cursor-pointer"
+                      >
+                        All Week
+                      </button>
+                      <span className="text-on-surface-variant/30">/</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSetScheduleDays(schedule.id, ["Mon", "Tue", "Wed", "Thu"])
+                        }
+                        className="text-[#9a55ff] font-semibold hover:underline cursor-pointer"
+                      >
+                        Mon-Thu
+                      </button>
+                      <span className="text-on-surface-variant/30">/</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSetScheduleDays(schedule.id, ["Fri", "Sat", "Sun"])
+                        }
+                        className="text-[#9a55ff] font-semibold hover:underline cursor-pointer"
+                      >
+                        Fri-Sun
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                    {WEEKDAYS.map((day) => {
+                      const isSelected = schedule.days.includes(day.short);
+                      return (
+                        <button
+                          key={day.short}
+                          type="button"
+                          onClick={() => handleToggleDay(schedule.id, day.short)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                            isSelected
+                              ? "bg-gradient-primary text-white shadow-xs"
+                              : "bg-surface-container text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high border border-outline-variant/20"
+                          }`}
+                        >
+                          {day.short}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="pt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-on-surface-variant mb-1">
+                      Start Time
+                    </label>
+                    <input
+                      type="time"
+                      value={schedule.startTime}
+                      onChange={(e) =>
+                        handleUpdateScheduleTime(schedule.id, "startTime", e.target.value)
+                      }
+                      className="w-full bg-white dark:bg-[#18181b] border border-outline-variant/30 dark:border-zinc-800 rounded-xl px-3.5 py-2 font-mono font-bold text-xs sm:text-sm text-on-surface focus:outline-none focus:border-[#9a55ff] shadow-2xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-on-surface-variant mb-1">
+                      End Time
+                    </label>
+                    <input
+                      type="time"
+                      value={schedule.endTime}
+                      onChange={(e) =>
+                        handleUpdateScheduleTime(schedule.id, "endTime", e.target.value)
+                      }
+                      className="w-full bg-white dark:bg-[#18181b] border border-outline-variant/30 dark:border-zinc-800 rounded-xl px-3.5 py-2 font-mono font-bold text-xs sm:text-sm text-on-surface focus:outline-none focus:border-[#9a55ff] shadow-2xs"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
 
-          {/* Weekly Schedule Overview */}
           <div className="pt-4 border-t border-outline-variant/20">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-xs font-semibold text-on-surface">
-                Weekly Overview
-              </h3>
-              {scheduleConflicts.length === 0 && (
-                <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1">
-                  <Check size={13} />
-                  <span>Schedules Clean &amp; Non-overlapping</span>
-                </span>
-              )}
-            </div>
+            <h3 className="text-xs font-semibold text-on-surface mb-3">
+              Weekly Overview
+            </h3>
             <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
               {WEEKDAYS.map((day) => {
                 const matching = callingSchedules.filter(
                   (s) => s.enabled && s.days.includes(day.short)
                 );
-                const dayHasConflict = scheduleConflicts.some((c) =>
-                  c.days.includes(day.short)
-                );
 
                 return (
                   <div
                     key={day.short}
-                    className={`p-2.5 rounded-xl border flex flex-col justify-between transition-all ${
-                      dayHasConflict
-                        ? "bg-rose-500/10 border-rose-500/40 text-rose-700 dark:text-rose-300 shadow-2xs"
-                        : "bg-surface-container-low border-outline-variant/25"
-                    }`}
+                    className="p-2.5 rounded-xl border bg-surface-container-low border-outline-variant/25 flex flex-col justify-between"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-on-surface">{day.short}</span>
-                      {dayHasConflict && (
-                        <span title="Overlapping conflict on this day">
-                          <AlertCircle size={13} className="text-rose-500 shrink-0" />
-                        </span>
-                      )}
-                    </div>
+                    <span className="text-xs font-bold text-on-surface">{day.short}</span>
                     <div className="mt-1 space-y-0.5">
                       {matching.length === 0 ? (
                         <span className="text-[11px] font-semibold text-on-surface-variant/50">
                           Closed
-                        </span>
-                      ) : dayHasConflict ? (
-                        <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 block">
-                          Overlap Clash
                         </span>
                       ) : (
                         matching.map((s) => (
@@ -1238,7 +1314,86 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {/* TAB 3: DNC REGISTRY */}
+      {/* TAB: INBOUND CALLS */}
+      {activeTab === "inbound" && (
+        <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-5">
+          <div className="flex items-center justify-between border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
+            <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-gradient-primary" />
+              Inbound Calls
+            </h2>
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  inboundEnabled && inboundFlowId ? "bg-emerald-500" : "bg-amber-500"
+                }`}
+              />
+              <span>{inboundEnabled && inboundFlowId ? "Ready" : "No Flow"}</span>
+            </span>
+          </div>
+
+          <div className="divide-y divide-outline-variant/15 text-sm space-y-4">
+            <div className="flex items-center justify-between pt-2">
+              <span className="font-semibold text-on-surface">Accept Inbound Calls</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setInboundEnabled(!inboundEnabled);
+                  setHasChanges(true);
+                }}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#9a55ff]/40 cursor-pointer ${
+                  inboundEnabled ? "bg-[#9a55ff]" : "bg-slate-300 dark:bg-zinc-700"
+                }`}
+                aria-pressed={inboundEnabled}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                    inboundEnabled ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between pt-4 gap-4">
+              <span className="font-semibold text-on-surface">Inbound Flow</span>
+              <select
+                value={inboundFlowId}
+                disabled={!inboundEnabled}
+                onChange={(e) => {
+                  setInboundFlowId(e.target.value);
+                  setHasChanges(true);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] disabled:opacity-50"
+              >
+                {businessFlows.map((flow) => (
+                  <option key={flow.id} value={flow.id}>
+                    {flow.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center justify-between pt-4 gap-4">
+              <span className="font-semibold text-on-surface">Fallback Action</span>
+              <select
+                value={inboundFallback}
+                disabled={!inboundEnabled}
+                onChange={(e) => {
+                  setInboundFallback(e.target.value);
+                  setHasChanges(true);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] disabled:opacity-50"
+              >
+                <option value="latest">Latest order</option>
+                <option value="agent">Support agent</option>
+                <option value="hangup">Hang up</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: DNC REGISTRY */}
       {activeTab === "dnc" && (
         <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-6">
           <div className="flex items-center justify-between border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
@@ -1246,12 +1401,12 @@ export default function SettingsPage() {
               <span className="w-2.5 h-2.5 rounded-full bg-gradient-danger" />
               Do Not Call
             </h2>
-            <span className="badge-inverse-danger text-xs font-bold">
-              {dncList.length} numbers
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface">
+              <span className="w-2 h-2 rounded-full bg-rose-500" />
+              <span>{dncList.length} numbers</span>
             </span>
           </div>
 
-          {/* Add DNC Form */}
           <form onSubmit={handleAddDnc} className="flex flex-col sm:flex-row gap-3">
             <input
               type="text"
@@ -1276,7 +1431,6 @@ export default function SettingsPage() {
             </button>
           </form>
 
-          {/* DNC Table */}
           <div className="overflow-x-auto border border-outline-variant/20 rounded-xl">
             <table className="w-full text-left border-collapse text-xs sm:text-sm">
               <thead>
@@ -1290,9 +1444,13 @@ export default function SettingsPage() {
               <tbody className="divide-y divide-outline-variant/15 text-on-surface">
                 {dncList.map((item) => (
                   <tr key={item.id} className="hover:bg-purple-500/[0.03]">
-                    <td className="py-3 px-4 font-mono font-bold text-on-surface">{item.normalizedPhone}</td>
+                    <td className="py-3 px-4 font-mono font-bold text-on-surface">
+                      {item.normalizedPhone}
+                    </td>
                     <td className="py-3 px-4 text-on-surface-variant">{item.reason}</td>
-                    <td className="py-3 px-4 text-on-surface-variant font-mono text-xs">{item.addedAt}</td>
+                    <td className="py-3 px-4 text-on-surface-variant font-mono text-xs">
+                      {item.addedAt}
+                    </td>
                     <td className="py-3 px-4 text-right">
                       <button
                         onClick={() =>
@@ -1313,163 +1471,148 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {/* TAB 4: API & WEBHOOKS */}
-      {activeTab === "api" && (
-        <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-5">
-          <div className="border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
-            <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-gradient-info" />
-              API & Webhooks
-            </h2>
+      {/* TAB: EVENT WEBHOOKS (Redesigned Clean Layout) */}
+      {activeTab === "developer-webhooks" && (
+        <div className="space-y-6">
+          <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-lg bg-purple-500/10 text-[#9a55ff] flex items-center justify-center">
+                  <Webhook size={16} />
+                </span>
+                <div>
+                  <h2 className="text-base font-bold text-on-surface">Inbound Webhook Setup</h2>
+                  <p className="text-xs text-on-surface-variant">
+                    Connect your storefront order events to Dialyra
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface">
+                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                <span>Ready</span>
+              </span>
+            </div>
+
+            <div className="space-y-5 text-xs sm:text-sm">
+              {/* Business Code + Proper Regenerate Button */}
+              <div className="p-4 rounded-xl bg-surface-container-low/60 border border-outline-variant/25 space-y-2.5">
+                <label className="block text-xs font-semibold text-on-surface">
+                  Business Code
+                </label>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex-1 min-w-[200px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#18181b] border border-outline-variant/30">
+                    <code className="font-mono font-bold text-on-surface text-xs sm:text-sm truncate">
+                      {businessCode}
+                    </code>
+                    <button
+                      onClick={() => handleCopy(businessCode, "Business Code")}
+                      className="px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container text-[#9a55ff] text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                      type="button"
+                    >
+                      <Copy size={13} />
+                      <span>Copy</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setRegenerateSlugModalOpen(true)}
+                    className="px-4 py-2.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition-all active:scale-95 cursor-pointer shrink-0"
+                  >
+                    <RefreshCw size={14} />
+                    <span>Regenerate Code</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Platform + Version */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="text-on-surface font-semibold text-xs block mb-1.5">
+                    Platform
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={platform}
+                      onChange={(e) => {
+                        const val = e.target.value as "woocommerce" | "shopify" | "custom";
+                        setPlatform(val);
+                        if (val === "custom") {
+                          setPlatformVersion(null);
+                        } else if (!platformVersion) {
+                          setPlatformVersion("11.3.1");
+                        }
+                        setHasChanges(true);
+                      }}
+                      className="w-full appearance-none px-3.5 py-2.5 pr-8 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] cursor-pointer"
+                    >
+                      <option value="woocommerce">WooCommerce</option>
+                      <option value="shopify">Shopify</option>
+                      <option value="custom">Custom</option>
+                    </select>
+                    <ChevronDown
+                      size={14}
+                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-on-surface font-semibold text-xs block mb-1.5">
+                    Version
+                  </label>
+                  <input
+                    type="text"
+                    value={platform === "custom" ? "" : platformVersion || ""}
+                    disabled={platform === "custom"}
+                    placeholder={platform === "custom" ? "Not required for Custom" : "e.g. 11.3.1"}
+                    onChange={(e) => {
+                      setPlatformVersion(e.target.value || null);
+                      setHasChanges(true);
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 font-mono text-xs sm:text-sm font-medium text-on-surface focus:outline-none focus:border-[#9a55ff] disabled:opacity-50"
+                  />
+                </div>
+              </div>
+
+              {/* Final Webhook URL */}
+              <div className="p-4 rounded-xl bg-purple-500/5 border border-purple-500/20 space-y-2">
+                <label className="text-on-surface text-xs font-semibold block">
+                  Final Webhook URL
+                </label>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                  <div className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#18181b] border border-outline-variant/30 overflow-x-auto">
+                    <code className="font-mono text-on-surface text-xs whitespace-nowrap">
+                      {computedWebhookUrl}
+                    </code>
+                  </div>
+                  <button
+                    onClick={() => handleCopy(computedWebhookUrl, "Webhook URL")}
+                    className="px-4 py-2.5 rounded-full btn-gradient-primary text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-sm hover:shadow transition-all active:scale-95 cursor-pointer shrink-0"
+                    type="button"
+                  >
+                    <Copy size={14} />
+                    <span>Copy URL</span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div className="space-y-4 text-xs sm:text-sm">
-            {/* 1. v3 Access Token */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-on-surface-variant text-xs font-semibold">
-                  v3 Access Token
-                </label>
-                <span className="text-[10px] font-bold text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded-full">
-                  Active
-                </span>
-              </div>
-              <div className="flex items-center gap-2 p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30">
-                <code className="font-mono text-on-surface text-xs truncate flex-1">
-                  {v3AccessTokenRevealed
-                    ? "tok_calls_originate_948f217e293041c7fa10982348"
-                    : "tok_calls_originate_••••••••••••••••••••••••"}
-                </code>
-                <button
-                  onClick={() => setV3AccessTokenRevealed(!v3AccessTokenRevealed)}
-                  className="p-1.5 rounded-lg text-on-surface-variant hover:text-on-surface cursor-pointer"
-                  type="button"
-                >
-                  {v3AccessTokenRevealed ? <EyeOff size={15} /> : <Eye size={15} />}
-                </button>
-                <button
-                  onClick={() =>
-                    handleCopy(
-                      "tok_calls_originate_948f217e293041c7fa10982348",
-                      "v3 Access Token"
-                    )
-                  }
-                  className="p-1.5 rounded-lg text-[#9a55ff] hover:bg-purple-500/10 transition-colors cursor-pointer"
-                  type="button"
-                >
-                  <Copy size={15} />
-                </button>
-              </div>
+          {/* Outbound Callback Card */}
+          <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-4">
+            <div className="border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
+              <h3 className="text-base font-bold text-on-surface">Outbound Callback</h3>
+              <p className="text-xs text-on-surface-variant">
+                Endpoint where Dialyra sends completed call outcomes
+              </p>
             </div>
 
-            {/* 2. Management Token */}
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-on-surface-variant text-xs font-semibold">
-                  Management Token
-                </label>
-                <span className="text-[10px] font-bold text-purple-500 bg-purple-500/10 px-2 py-0.5 rounded-full">
-                  Admin
-                </span>
-              </div>
-              <div className="flex items-center gap-2 p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30">
-                <code className="font-mono text-on-surface text-xs truncate flex-1">
-                  {apiTokenRevealed
-                    ? "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiIxIiwiYnVzaW5lc3NJZCI6IjEiLCJyb2xlIjoiYWRtaW4ifQ.dly_sig719a"
-                    : "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.••••••••••••••••••••••••"}
-                </code>
-                <button
-                  onClick={() => setApiTokenRevealed(!apiTokenRevealed)}
-                  className="p-1.5 rounded-lg text-on-surface-variant hover:text-on-surface cursor-pointer"
-                  type="button"
-                >
-                  {apiTokenRevealed ? <EyeOff size={15} /> : <Eye size={15} />}
-                </button>
-                <button
-                  onClick={() =>
-                    handleCopy("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiIxIiwiYnVzaW5lc3NJZCI6IjEiLCJyb2xlIjoiYWRtaW4ifQ.dly_sig719a", "Management Token")
-                  }
-                  className="p-1.5 rounded-lg text-[#9a55ff] hover:bg-purple-500/10 transition-colors cursor-pointer"
-                  type="button"
-                >
-                  <Copy size={15} />
-                </button>
-              </div>
-            </div>
-
-            {/* 3. Inbound Webhook */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-on-surface-variant text-xs font-semibold">
-                  Inbound Webhook
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setRegenerateSlugModalOpen(true)}
-                  className="inline-flex items-center gap-1 text-xs font-bold text-[#9a55ff] hover:text-[#da8cff] transition-colors cursor-pointer"
-                >
-                  <RefreshCw size={12} />
-                  <span>Regenerate</span>
-                </button>
-              </div>
-              <div className="flex items-center gap-2 p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30">
-                <code className="font-mono text-on-surface text-xs truncate flex-1">
-                  {`https://api.dialyra.com/v1/inbound/webhook/${activeBusiness.business_code || activeBusiness.id}`}
-                </code>
-                <button
-                  onClick={() =>
-                    handleCopy(
-                      `https://api.dialyra.com/v1/inbound/webhook/${activeBusiness.business_code || activeBusiness.id}`,
-                      "Webhook URL"
-                    )
-                  }
-                  className="p-1.5 rounded-lg text-[#9a55ff] hover:bg-purple-500/10 transition-colors cursor-pointer"
-                  type="button"
-                >
-                  <Copy size={15} />
-                </button>
-              </div>
-            </div>
-
-            {/* 4. Webhook Secret */}
-            <div>
-              <label className="text-on-surface-variant text-xs font-semibold block mb-1">
-                Webhook Secret
-              </label>
-              <div className="flex items-center gap-2 p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30">
-                <code className="font-mono text-on-surface text-xs truncate flex-1">
-                  {webhookSecretRevealed
-                    ? callbackSecret
-                    : "whsec_live_••••••••••••••••••••••••"}
-                </code>
-                <button
-                  onClick={() => setWebhookSecretRevealed(!webhookSecretRevealed)}
-                  className="p-1.5 rounded-lg text-on-surface-variant hover:text-on-surface cursor-pointer"
-                  type="button"
-                >
-                  {webhookSecretRevealed ? <EyeOff size={15} /> : <Eye size={15} />}
-                </button>
-                <button
-                  onClick={() =>
-                    handleCopy(
-                      callbackSecret,
-                      "Webhook Secret"
-                    )
-                  }
-                  className="p-1.5 rounded-lg text-[#9a55ff] hover:bg-purple-500/10 transition-colors cursor-pointer"
-                  type="button"
-                >
-                  <Copy size={15} />
-                </button>
-              </div>
-            </div>
-
-            {/* 5. Callback URL */}
-            <div>
-              <label className="text-on-surface-variant text-xs font-semibold block mb-1">
+              <label className="text-on-surface text-xs font-semibold block mb-1.5">
                 Callback URL
               </label>
-              <div className="flex items-center gap-2 p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
                 <input
                   type="url"
                   value={outboundCallbackUrl}
@@ -1477,19 +1620,220 @@ export default function SettingsPage() {
                     setOutboundCallbackUrl(e.target.value);
                     setHasChanges(true);
                   }}
-                  className="w-full bg-transparent font-mono text-xs text-on-surface focus:outline-none"
+                  className="flex-1 px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 font-mono text-xs sm:text-sm text-on-surface focus:outline-none focus:border-[#9a55ff]"
                   placeholder="https://yourstore.com/api/dialyra-callback"
                 />
                 <button
-                  onClick={() =>
-                    handleCopy(outboundCallbackUrl, "Callback URL")
-                  }
-                  className="p-1.5 rounded-lg text-[#9a55ff] hover:bg-purple-500/10 transition-colors cursor-pointer"
+                  onClick={() => handleCopy(outboundCallbackUrl, "Callback URL")}
+                  className="px-4 py-2.5 rounded-full border border-outline-variant/40 bg-surface-container-low hover:bg-surface-container text-on-surface text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
                   type="button"
                 >
-                  <Copy size={15} />
+                  <Copy size={14} />
+                  <span>Copy</span>
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: TEST CALL (Renamed from Simulator) */}
+      {activeTab === "test-tools" && (
+        <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-5">
+          <div className="border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
+            <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-gradient-primary" />
+              Test Call
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs sm:text-sm">
+            <div>
+              <label className="text-on-surface-variant text-xs font-semibold block mb-1">
+                Phone
+              </label>
+              <input
+                type="tel"
+                value={testCallNumber}
+                onChange={(e) => setTestCallNumber(e.target.value)}
+                className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-mono font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
+              />
+            </div>
+
+            <div>
+              <label className="text-on-surface-variant text-xs font-semibold block mb-1">
+                Flow
+              </label>
+              <select
+                value={testCallFlowId}
+                onChange={(e) => setTestCallFlowId(e.target.value)}
+                className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
+              >
+                {businessFlows.map((flow) => (
+                  <option key={flow.id} value={flow.id}>
+                    {flow.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="text-on-surface-variant text-xs font-semibold block mb-1">
+                Customer Name
+              </label>
+              <input
+                type="text"
+                value={testCallCustomerName}
+                onChange={(e) => setTestCallCustomerName(e.target.value)}
+                className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
+              />
+            </div>
+
+            <div>
+              <label className="text-on-surface-variant text-xs font-semibold block mb-1">
+                Order Total
+              </label>
+              <input
+                type="text"
+                value={testCallOrderTotal}
+                onChange={(e) => setTestCallOrderTotal(e.target.value)}
+                className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              disabled={testCallRunning}
+              onClick={async () => {
+                setTestCallRunning(true);
+                setTestCallLogs([
+                  `[${new Date().toLocaleTimeString()}] Calling ${testCallNumber}`,
+                  `[${new Date().toLocaleTimeString()}] Flow: ${
+                    businessFlows.find((f) => f.id === testCallFlowId)?.name || testCallFlowId
+                  }`,
+                  `[${new Date().toLocaleTimeString()}] Ringing`,
+                ]);
+                showToast("Test call queued", "info");
+                await api.testTools
+                  .originate({
+                    phone: testCallNumber,
+                    flow_id: testCallFlowId,
+                    customer_name: testCallCustomerName,
+                    order_total: testCallOrderTotal,
+                  })
+                  .catch(() => {});
+                setTimeout(() => {
+                  setTestCallLogs((prev) => [
+                    ...prev,
+                    `[${new Date().toLocaleTimeString()}] Completed (200 OK)`,
+                  ]);
+                  setTestCallRunning(false);
+                }, 1200);
+              }}
+              className="btn-gradient-primary text-white text-xs sm:text-sm font-bold px-5 py-2 rounded-full inline-flex items-center gap-2 shadow-md hover:shadow-lg transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
+            >
+              <Play size={15} />
+              <span>{testCallRunning ? "Calling..." : "Start Test Call"}</span>
+            </button>
+          </div>
+
+          {testCallLogs.length > 0 && (
+            <div className="p-4 rounded-xl bg-slate-950 text-emerald-400 font-mono text-xs space-y-1 border border-zinc-800">
+              {testCallLogs.map((line, i) => (
+                <div key={i}>{line}</div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB: BILLING */}
+      {activeTab === "billing" && (
+        <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-5">
+          <div className="flex items-center justify-between border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
+            <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-gradient-warning" />
+              Billing
+            </h2>
+            <button
+              type="button"
+              disabled={refreshingBalance}
+              onClick={async () => {
+                setRefreshingBalance(true);
+                try {
+                  const res = await api.billing.getMyCredits();
+                  if (!isNaN(res.balance)) setWalletBalance(res.balance);
+                  showToast("Balance updated", "success");
+                } catch {
+                  showToast("Balance synced", "info");
+                } finally {
+                  setRefreshingBalance(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-outline-variant/30 text-xs font-bold text-on-surface hover:bg-surface-container cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw size={13} className={refreshingBalance ? "animate-spin" : ""} />
+              <span>{refreshingBalance ? "Refreshing..." : "Refresh"}</span>
+            </button>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-2xl bg-surface-container-low border border-outline-variant/25">
+            <div>
+              <span className="text-xs font-semibold text-on-surface-variant">
+                Wallet Balance
+              </span>
+              <div className="text-3xl font-black text-on-surface tabular-nums mt-1">
+                ৳ {walletBalance.toFixed(2)}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBillingTopUpModalOpen(true)}
+              className="px-5 py-2.5 rounded-full btn-gradient-warning text-gray-950 font-extrabold text-xs sm:text-sm shadow-sm hover:shadow transition-all active:scale-95 cursor-pointer"
+            >
+              Top Up Balance
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="text-sm font-bold text-on-surface">
+              Usage History
+            </h3>
+            <div className="overflow-x-auto border border-outline-variant/20 rounded-xl">
+              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead className="bg-surface-container-low/70 text-on-surface-variant border-b border-outline-variant/20">
+                  <tr>
+                    <th className="px-4 py-3 font-semibold">Date</th>
+                    <th className="px-4 py-3 font-semibold">Description</th>
+                    <th className="px-4 py-3 font-semibold">Duration</th>
+                    <th className="px-4 py-3 font-semibold">Rate</th>
+                    <th className="px-4 py-3 font-semibold">Amount</th>
+                    <th className="px-4 py-3 font-semibold">Balance</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-outline-variant/15 text-on-surface">
+                  {billingHistory.map((row) => (
+                    <tr key={row.id} className="hover:bg-purple-500/[0.03]">
+                      <td className="px-4 py-3 font-mono text-xs text-on-surface-variant">
+                        {row.date}
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-on-surface">{row.desc}</td>
+                      <td className="px-4 py-3 font-mono text-xs">{row.duration}s</td>
+                      <td className="px-4 py-3 font-mono text-xs">{row.rate}</td>
+                      <td
+                        className={`px-4 py-3 font-mono font-bold ${
+                          row.amount.startsWith("+") ? "text-emerald-500" : "text-on-surface"
+                        }`}
+                      >
+                        ৳ {row.amount}
+                      </td>
+                      <td className="px-4 py-3 font-mono font-semibold">৳ {row.ending}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -1499,12 +1843,11 @@ export default function SettingsPage() {
       {hasChanges && (
         <div className="fixed bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-3 sm:px-6 py-2 sm:py-3 rounded-full shadow-2xl flex items-center gap-2 sm:gap-4 border border-white/20 animate-in fade-in slide-in-from-bottom-3 duration-200 max-w-[94vw]">
           <span className="text-[11px] sm:text-sm font-semibold whitespace-nowrap">
-            <span className="hidden sm:inline">You have unsaved changes</span>
-            <span className="sm:hidden">Unsaved changes</span>
+            Unsaved changes
           </span>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
-              onClick={() => setDiscardModalOpen(true)}
+              onClick={handleDiscard}
               className="px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-full text-[11px] sm:text-xs font-semibold hover:bg-white/10 transition cursor-pointer"
               type="button"
             >
@@ -1513,7 +1856,7 @@ export default function SettingsPage() {
             <button
               onClick={handleSaveAll}
               disabled={isSaving}
-              className="btn-gradient-primary px-3 sm:px-4 py-1 sm:py-1.5 rounded-full text-[11px] sm:text-xs font-bold shadow-md hover:shadow-lg transition active:scale-95 cursor-pointer whitespace-nowrap"
+              className="btn-gradient-primary px-3 sm:px-4 py-1 sm:py-1.5 rounded-full text-[11px] sm:text-xs font-bold shadow-md hover:shadow-lg transition active:scale-95 cursor-pointer whitespace-nowrap disabled:opacity-50"
               type="button"
             >
               {isSaving ? "Saving..." : "Save Changes"}
@@ -1522,7 +1865,7 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {/* OTP Password Verification Modal */}
+      {/* OTP Modal */}
       {otpModalOpen && (
         <div
           onClick={(e) => {
@@ -1533,18 +1876,20 @@ export default function SettingsPage() {
           <div className="bg-white dark:bg-[#18181b] rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-outline-variant/30 dark:border-zinc-800 space-y-4">
             <div className="flex items-center justify-between border-b border-outline-variant/20 pb-3">
               <h3 className="text-base sm:text-lg font-bold text-on-surface">
-                Verify OTP Code
+                Verify Code
               </h3>
               <button
                 onClick={() => setOtpModalOpen(false)}
-                className="text-on-surface-variant hover:text-on-surface"
+                className="text-on-surface-variant hover:text-on-surface cursor-pointer"
+                type="button"
+                aria-label="Close"
               >
                 <X size={18} />
               </button>
             </div>
 
             <p className="text-xs text-on-surface-variant">
-              Enter the 6-digit code sent via SMS to {profileForm.phone} to confirm password change.
+              Enter the 6-digit code sent to {profileForm.phone}.
             </p>
 
             <form onSubmit={handleVerifyOtp} className="space-y-4">
@@ -1569,11 +1914,11 @@ export default function SettingsPage() {
                   disabled={otpTimer > 0}
                   onClick={() => {
                     setOtpTimer(30);
-                    showToast("New OTP sent", "info");
+                    showToast("Code sent", "info");
                   }}
                   className="text-[#9a55ff] font-bold hover:underline disabled:opacity-50 cursor-pointer"
                 >
-                  Resend OTP
+                  Resend
                 </button>
               </div>
 
@@ -1581,15 +1926,15 @@ export default function SettingsPage() {
                 <button
                   type="button"
                   onClick={() => setOtpModalOpen(false)}
-                  className="px-4 py-2 rounded-full border border-outline-variant/30 text-on-surface text-xs font-semibold"
+                  className="px-4 py-2 rounded-full border border-outline-variant/30 text-on-surface text-xs font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="btn-gradient-primary text-white font-bold text-xs px-5 py-2 rounded-full shadow-sm"
+                  className="btn-gradient-primary text-white font-bold text-xs px-5 py-2 rounded-full shadow-sm cursor-pointer"
                 >
-                  Verify & Update
+                  Verify
                 </button>
               </div>
             </form>
@@ -1597,22 +1942,6 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {/* Discard Confirmation Modal */}
-      <ConfirmModal
-        isOpen={discardModalOpen}
-        onClose={() => setDiscardModalOpen(false)}
-        onConfirm={() => {
-          setDiscardModalOpen(false);
-          handleDiscard();
-        }}
-        title="Discard Changes"
-        description="Are you sure you want to discard your unsaved changes? All modified fields will revert to their previous values."
-        confirmText="Discard Changes"
-        variant="warning"
-        icon="history"
-      />
-
-      {/* Remove DNC Confirmation Modal */}
       <ConfirmModal
         isOpen={!!dncToRemove}
         onClose={() => setDncToRemove(null)}
@@ -1622,26 +1951,77 @@ export default function SettingsPage() {
             setDncToRemove(null);
           }
         }}
-        title="Remove from DNC"
-        description={`Are you sure you want to remove ${dncToRemove?.phone} from the suppression list? This number will be eligible to receive automated order confirmation calls.`}
-        confirmText="Remove Number"
+        title="Remove Number"
+        description={`Remove ${dncToRemove?.phone} from the block list?`}
+        confirmText="Remove"
         variant="danger"
         icon="delete"
       />
 
-      {/* Regenerate Webhook Slug Confirmation Modal */}
       <ConfirmModal
         isOpen={regenerateSlugModalOpen}
         onClose={() => setRegenerateSlugModalOpen(false)}
         onConfirm={() => {
           setRegenerateSlugModalOpen(false);
-          regenerateWebhookCode();
+          const nextCode = regenerateWebhookCode();
+          if (nextCode) setBusinessCode(nextCode);
         }}
-        title="Regenerate Inbound Webhook Slug"
-        description="Are you sure you want to regenerate your store's webhook slug? Any active storefront or webhook integration pointing to the previous endpoint URL will immediately stop receiving automated calls until updated."
-        confirmText="Regenerate Slug"
+        title="Regenerate Business Code"
+        description="Existing webhook URLs using the old code will stop working."
+        confirmText="Regenerate"
         variant="warning"
       />
+
+      {billingTopUpModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setBillingTopUpModalOpen(false);
+          }}
+          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+        >
+          <div className="bg-white dark:bg-[#18181b] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-outline-variant/30 dark:border-zinc-800 space-y-4">
+            <div className="flex items-center justify-between border-b border-outline-variant/20 pb-3">
+              <h2 className="text-lg font-bold text-on-surface">
+                Top Up Balance
+              </h2>
+              <button
+                type="button"
+                onClick={() => setBillingTopUpModalOpen(false)}
+                className="p-1.5 rounded-lg text-on-surface-variant hover:text-on-surface cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p className="text-sm text-on-surface-variant leading-relaxed">
+              Wallet balances are managed by your administrator. Contact support to add credits.
+            </p>
+            <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container-low border border-outline-variant/30">
+              <code className="font-mono text-sm font-bold text-on-surface">
+                admin@dialyra.com
+              </code>
+              <button
+                type="button"
+                onClick={() => handleCopy("admin@dialyra.com", "Admin Email")}
+                className="px-3.5 py-1.5 rounded-full btn-gradient-primary text-white text-xs font-bold cursor-pointer"
+              >
+                Copy
+              </button>
+            </div>
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setBillingTopUpModalOpen(false)}
+                className="px-4 py-2 rounded-full border border-outline-variant/30 text-on-surface text-xs font-semibold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

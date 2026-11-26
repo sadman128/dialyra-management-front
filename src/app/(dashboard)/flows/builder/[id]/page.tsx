@@ -1108,7 +1108,7 @@ export default function FlowBuilderPage() {
     }
     showToast("Publishing flow to Dialyra Core Engine v2...", "info");
     setTimeout(() => {
-      showToast("Flow successfully published and active for inbound calls!", "success");
+      showToast("Flow published and active for inbound calls.", "success");
       router.push("/flows");
     }, 1000);
   };
@@ -1133,9 +1133,9 @@ export default function FlowBuilderPage() {
             <h1 className="text-2xl md:text-3xl font-extrabold text-gray-900 dark:text-white tracking-tight">
               {flowName}
             </h1>
-            <span className="badge-inverse-warning flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-              Start Menu: {startMenu.name}
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-on-surface-variant">
+              <span className="w-2 h-2 rounded-full bg-amber-500" />
+              Start: {startMenu.name}
             </span>
           </div>
         </div>

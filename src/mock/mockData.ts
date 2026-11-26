@@ -39,6 +39,10 @@ export interface BusinessStore {
   sipLoginPrefix: string;
   // Backend Telephony & Setting Extensions
   business_code?: string;
+  platform?: "woocommerce" | "shopify" | "custom";
+  platform_version?: string | null;
+  webhook_url?: string;
+  call_delay_mins?: number;
   concurrent_calls?: number;
   instant_call?: boolean;
   call_enabled?: boolean;
@@ -48,6 +52,81 @@ export interface BusinessStore {
   default_flow_id?: string | number;
   callback_url?: string;
   callback_secret?: string;
+}
+
+export interface DepartmentItem {
+  id: number | string;
+  business_id?: number;
+  name: string;
+  description?: string;
+  status: "active" | "inactive" | "archived";
+  strategy: "least_busy" | "round_robin" | "simultaneous" | "random";
+  metadata?: {
+    queue_number?: string;
+    timeout?: number;
+    fallback?: string;
+  };
+  agentCount?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AgentItem {
+  id: number | string;
+  business_id?: number;
+  user_id?: number;
+  name: string;
+  email: string;
+  phone?: string;
+  sip_extension?: string;
+  sip_username?: string;
+  sip_secret?: string;
+  status: "active" | "inactive" | "suspended";
+  availability_status: "available" | "busy" | "offline" | "paused" | "after_call_work";
+  max_concurrent_calls?: number;
+  skills?: Record<string, any>;
+  metadata?: {
+    role?: string;
+    department?: string;
+  };
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ExtensionItem {
+  id: number | string;
+  business_id?: number;
+  user_id?: number;
+  extension: string;
+  password?: string;
+  display_name: string;
+  transport: "transport-udp" | "transport-tcp" | "transport-tls" | "transport-wss";
+  context: "dialyra-ivr";
+  is_bound: boolean;
+  agent_id?: number;
+  status: "active" | "standby";
+  created_at?: string;
+}
+
+export interface AudioAssetItem {
+  id: number | string;
+  uuid?: string;
+  business_id?: number;
+  name: string;
+  slug?: string;
+  category: "ivr_prompt" | "hold_music" | "campaign_audio" | "voicemail";
+  file_name?: string;
+  file_path?: string;
+  public_path?: string;
+  url?: string;
+  duration?: number;
+  durationSec?: number;
+  format?: "wav" | "mp3" | "ulaw" | "alaw" | "gsm";
+  file_size?: number;
+  fileSizeBytes?: number;
+  fileSizeFormatted?: string;
+  status: "ready" | "processing" | "failed";
+  created_at?: string;
 }
 
 export interface CallAttempt {
@@ -111,7 +190,11 @@ export const mockBusinesses: BusinessStore[] = [
     boundFlowName: "Order Confirmation Flow (v1.4)",
     allowGlobalSipFallback: true,
     sipLoginPrefix: "0001",
-    business_code: "songsharer-bazar-9921",
+    business_code: "c9f82a1b",
+    platform: "woocommerce",
+    platform_version: "11.3.1",
+    webhook_url: "https://manager.dialyra.com/api/v1/inbound/webhook/woocommerce-11-3-1/c9f82a1b",
+    call_delay_mins: 0,
     concurrent_calls: 3,
     instant_call: false,
     call_enabled: true,
@@ -120,7 +203,7 @@ export const mockBusinesses: BusinessStore[] = [
     retry_delay_mins: 15,
     default_flow_id: "flow-1",
     callback_url: "https://songsharerbazar.com.bd/api/dialyra-callback",
-    callback_secret: "whsec_live_948f217e293041c7fa10982348",
+    callback_secret: "mock_secret_whsec_948f217e293041c7fa10982348",
   },
   {
     id: "biz-2",
@@ -137,7 +220,11 @@ export const mockBusinesses: BusinessStore[] = [
     boundFlowName: "Grocery Express Flow (v2.1)",
     allowGlobalSipFallback: false,
     sipLoginPrefix: "0002",
-    business_code: "uttara-supershop-4412",
+    business_code: "f4b27e8a",
+    platform: "custom",
+    platform_version: null,
+    webhook_url: "https://manager.dialyra.com/api/v1/inbound/webhook/custom/f4b27e8a",
+    call_delay_mins: 5,
     concurrent_calls: 2,
     instant_call: false,
     call_enabled: true,
@@ -146,7 +233,7 @@ export const mockBusinesses: BusinessStore[] = [
     retry_delay_mins: 10,
     default_flow_id: "flow-2",
     callback_url: "https://uttaramart.com.bd/api/callback",
-    callback_secret: "whsec_live_883712fc33910411a",
+    callback_secret: "mock_secret_whsec_883712fc33910411a",
   },
 ];
 
@@ -614,14 +701,22 @@ export const mockFlows: FlowSummary[] = [
 ];
 
 export interface ProductItem {
-  id: string;
-  businessId: string;
-  productId: string;
-  name: string;
-  flowId: string;
-  flowName: string;
-  price?: string;
-  createdAt: string;
+  id: number | string;           // Internal Dialyra DB ID (Primary Key)
+  business_id?: number | string; // Store workspace ID
+  businessId?: string;           // Backward compat
+  external_id: string;           // Vendor's original product ID (Primary vendor key, strictly no SKU)
+  productId?: string;            // Backward compat alias to external_id
+  name: string;                  // Master product title
+  price?: string | number;       // Numeric unit price or string representation
+  formatted_price?: string;      // Formatted price with currency (e.g. "৳ 1,850")
+  is_active?: boolean;           // Active status in store catalog
+  flow_id?: number | string;     // Bound IVR Flow ID
+  flowId?: string;               // Backward compat
+  flow_name?: string;            // Bound IVR Flow Name
+  flowName?: string;             // Backward compat
+  created_at?: string;           // ISO timestamp
+  createdAt?: string;            // Backward compat
+  updated_at?: string;           // ISO timestamp
 }
 
 export const mockProducts: ProductItem[] = [
@@ -629,82 +724,122 @@ export const mockProducts: ProductItem[] = [
   {
     id: "prod-1",
     businessId: "biz-1",
-    productId: "PRD-101",
+    external_id: "EXT-101",
+    productId: "EXT-101",
     name: "Basmati Premium Rice 5kg",
     flowId: "flow-1",
     flowName: "Order Confirmation Flow",
-    price: "৳ 850",
+    flow_id: "flow-1",
+    flow_name: "Order Confirmation Flow",
+    price: 850,
+    formatted_price: "৳ 850",
+    is_active: true,
     createdAt: "2026-11-01",
   },
   {
     id: "prod-2",
     businessId: "biz-1",
-    productId: "PRD-102",
+    external_id: "EXT-102",
+    productId: "EXT-102",
     name: "Pure Mustard Oil 1L",
     flowId: "flow-1",
     flowName: "Order Confirmation Flow",
-    price: "৳ 320",
+    flow_id: "flow-1",
+    flow_name: "Order Confirmation Flow",
+    price: 320,
+    formatted_price: "৳ 320",
+    is_active: true,
     createdAt: "2026-11-01",
   },
   {
     id: "prod-3",
     businessId: "biz-1",
-    productId: "PRD-103",
+    external_id: "EXT-103",
+    productId: "EXT-103",
     name: "Imported Saffron Kashmiri 2g",
     flowId: "flow-1b",
     flowName: "High Value Verification Flow",
-    price: "৳ 3,450",
+    flow_id: "flow-1b",
+    flow_name: "High Value Verification Flow",
+    price: 3450,
+    formatted_price: "৳ 3,450",
+    is_active: true,
     createdAt: "2026-11-02",
   },
   {
     id: "prod-4",
     businessId: "biz-1",
-    productId: "PRD-104",
+    external_id: "EXT-104",
+    productId: "EXT-104",
     name: "Organic Raw Honey 500g",
     flowId: "flow-1",
     flowName: "Order Confirmation Flow",
-    price: "৳ 650",
+    flow_id: "flow-1",
+    flow_name: "Order Confirmation Flow",
+    price: 650,
+    formatted_price: "৳ 650",
+    is_active: true,
     createdAt: "2026-11-03",
   },
   {
     id: "prod-5",
     businessId: "biz-1",
-    productId: "PRD-105",
+    external_id: "EXT-105",
+    productId: "EXT-105",
     name: "Premium Kalijeera Rice 2kg",
     flowId: "flow-1",
     flowName: "Order Confirmation Flow",
-    price: "৳ 290",
+    flow_id: "flow-1",
+    flow_name: "Order Confirmation Flow",
+    price: 290,
+    formatted_price: "৳ 290",
+    is_active: true,
     createdAt: "2026-11-03",
   },
   // Business 2: Uttara Super Shop (biz-2)
   {
     id: "prod-201",
     businessId: "biz-2",
+    external_id: "GROC-201",
     productId: "GROC-201",
     name: "Fresh Farm Eggs (12 pcs)",
     flowId: "flow-201",
     flowName: "Grocery Express Flow",
-    price: "৳ 160",
+    flow_id: "flow-201",
+    flow_name: "Grocery Express Flow",
+    price: 160,
+    formatted_price: "৳ 160",
+    is_active: true,
     createdAt: "2026-11-01",
   },
   {
     id: "prod-202",
     businessId: "biz-2",
+    external_id: "GROC-202",
     productId: "GROC-202",
     name: "Green Farm Dairy Milk 1L",
     flowId: "flow-201",
     flowName: "Grocery Express Flow",
-    price: "৳ 95",
+    flow_id: "flow-201",
+    flow_name: "Grocery Express Flow",
+    price: 95,
+    formatted_price: "৳ 95",
+    is_active: true,
     createdAt: "2026-11-02",
   },
   {
     id: "prod-203",
     businessId: "biz-2",
+    external_id: "WHSL-501",
     productId: "WHSL-501",
     name: "Bulk Sugar Sack 50kg",
     flowId: "flow-202",
     flowName: "Bulk Wholesale Flow",
-    price: "৳ 6,800",
+    flow_id: "flow-202",
+    flow_name: "Bulk Wholesale Flow",
+    price: 6800,
+    formatted_price: "৳ 6,800",
+    is_active: true,
     createdAt: "2026-11-03",
   },
 ];

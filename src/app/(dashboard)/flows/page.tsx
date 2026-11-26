@@ -6,7 +6,6 @@ import { useBusiness } from "@/context/BusinessContext";
 import {
   GitBranch,
   Plus,
-  ChevronRight,
   ChevronDown,
   Volume2,
   CheckCircle2,
@@ -238,23 +237,12 @@ export default function FlowsPage() {
     <div className="flex flex-col w-full space-y-6 pb-16">
       {/* 1. Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-on-surface-variant/70 mb-1">
-            <span>Dashboard</span>
-            <ChevronRight size={13} />
-            <span className="text-[#9a55ff] font-bold">Call Flows</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-on-surface flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
-              <GitBranch size={20} />
-            </span>
-            Call Flows
-          </h1>
-          <p className="text-sm text-on-surface-variant mt-1 font-medium">
-            Call flows and keypad routing for{" "}
-            <strong className="text-on-surface font-bold">{activeBusiness.name}</strong>.
-          </p>
-        </div>
+        <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-on-surface flex items-center gap-3">
+          <span className="w-10 h-10 rounded-xl bg-gradient-primary flex items-center justify-center text-white shadow-md shadow-purple-500/20">
+            <GitBranch size={20} />
+          </span>
+          Call Flows
+        </h1>
         <div className="flex items-center gap-2.5">
           <Link
             href="/flows/builder/new"
@@ -342,8 +330,8 @@ export default function FlowsPage() {
 
                         <td className="px-5 py-3.5">
                           {flow.isDefault ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface">
+                              <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
                               <span>Default</span>
                             </span>
                           ) : (

@@ -32,9 +32,9 @@ interface BusinessContextType {
   products: ProductItem[];
   allProducts: ProductItem[];
   addProduct: (product: Omit<ProductItem, "id" | "createdAt">) => void;
-  updateProductFlow: (id: string, flowId: string, flowName: string) => void;
+  updateProductFlow: (id: string | number, flowId: string, flowName: string) => void;
   updateProduct: (product: ProductItem) => void;
-  deleteProduct: (id: string) => void;
+  deleteProduct: (id: string | number) => void;
   importProducts: (items: Omit<ProductItem, "id" | "createdAt">[]) => void;
   audioAssets: AudioAsset[];
   addAudioAsset: (asset: Omit<AudioAsset, "id">) => AudioAsset;
@@ -80,22 +80,22 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
     showToast(`Added product "${item.name}"`, "success");
   };
 
-  const updateProductFlow = (id: string, flowId: string, flowName: string) => {
+  const updateProductFlow = (id: string | number, flowId: string, flowName: string) => {
     setAllProducts((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, flowId, flowName } : p))
+      prev.map((p) => (String(p.id) === String(id) ? { ...p, flowId, flowName, flow_id: flowId, flow_name: flowName } : p))
     );
     showToast(`Assigned flow "${flowName}" to product`, "success");
   };
 
   const updateProduct = (updated: ProductItem) => {
     setAllProducts((prev) =>
-      prev.map((p) => (p.id === updated.id ? updated : p))
+      prev.map((p) => (String(p.id) === String(updated.id) ? updated : p))
     );
     showToast(`Updated product "${updated.name}"`, "success");
   };
 
-  const deleteProduct = (id: string) => {
-    setAllProducts((prev) => prev.filter((p) => p.id !== id));
+  const deleteProduct = (id: string | number) => {
+    setAllProducts((prev) => prev.filter((p) => String(p.id) !== String(id)));
     showToast("Product deleted successfully", "info");
   };
 
@@ -107,7 +107,7 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
       createdAt: today,
     }));
     setAllProducts((prev) => [...newItems, ...prev]);
-    showToast(`Successfully imported ${items.length} products!`, "success");
+    showToast(`Imported ${items.length} products`, "success");
   };
 
   const addAudioAsset = (asset: Omit<AudioAsset, "id">) => {
@@ -173,7 +173,7 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
       );
       return next;
     });
-    showToast(`Recharge of ৳${amount.toFixed(2)} credited to account!`, "success");
+    showToast(`Added ৳${amount.toFixed(2)}`, "success");
   };
 
   const updateBusinessSettings = (updated: Partial<BusinessStore>) => {
@@ -188,7 +188,7 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
     setBusinesses((prev) =>
       prev.map((b) => (b.id === activeBusinessId ? { ...b, business_code: freshCode } : b))
     );
-    showToast("Webhook endpoint slug regenerated!", "success");
+    showToast("Webhook code regenerated", "success");
     return freshCode;
   };
 

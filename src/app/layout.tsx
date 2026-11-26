@@ -5,8 +5,11 @@ import { ToastProvider } from "@/context/ToastContext";
 import { BusinessProvider } from "@/context/BusinessContext";
 
 export const metadata: Metadata = {
-  title: "Dialyra Management",
-  description: "Autonomous Telephony Engine, Call Flows & Multi-Tenant Storefront Middleware",
+  title: {
+    default: "Dialyra",
+    template: "%s | Dialyra",
+  },
+  description: "Manage automated order calls, IVR menus, agents, extensions, and webhooks.",
 };
 
 export default function RootLayout({
