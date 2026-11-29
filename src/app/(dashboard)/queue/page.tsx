@@ -2,82 +2,74 @@
 
 import React, { useState, useEffect } from "react";
 import { useBusiness } from "@/context/BusinessContext";
-import { api } from "@/services/api";
+import { api, formatOrderDisplay } from "@/services/api";
 import { RefreshCw, Clock } from "lucide-react";
 
 interface QueueItem {
   id: string;
   orderId: string;
+  externalOrderId?: string;
   customerName: string;
   phone: string;
   flowName: string;
   attempts: string;
   nextRetryTime: string;
-  status: "Queued" | "Dialing" | "Paused";
+  status: string;
 }
 
-const INITIAL_QUEUE: QueueItem[] = [
-  {
-    id: "q-101",
-    orderId: "#4095",
-    customerName: "Tanvir Hasan",
-    phone: "+8801711223344",
-    flowName: "Order Confirmation Flow",
-    attempts: "1/3",
-    nextRetryTime: "4m",
-    status: "Queued",
-  },
-  {
-    id: "q-102",
-    orderId: "#4096",
-    customerName: "Nusrat Jahan",
-    phone: "+8801819334455",
-    flowName: "Express COD Flow",
-    attempts: "0/3",
-    nextRetryTime: "Now",
-    status: "Dialing",
-  },
-  {
-    id: "q-103",
-    orderId: "#4097",
-    customerName: "Mahmudul Islam",
-    phone: "+8801912556677",
-    flowName: "Order Confirmation Flow",
-    attempts: "2/3",
-    nextRetryTime: "12m",
-    status: "Queued",
-  },
-];
+function formatQueueStatus(status: string): { label: string; dotClass: string } {
+  const s = String(status || "queued").toLowerCase();
+  if (s === "engaged" || s === "dialing" || s === "calling") {
+    return { label: s.charAt(0).toUpperCase() + s.slice(1), dotClass: "bg-emerald-500" };
+  }
+  if (s === "retry" || s === "retry_scheduled") {
+    return { label: s === "retry_scheduled" ? "Retry Scheduled" : "Retry", dotClass: "bg-purple-500" };
+  }
+  if (s === "paused") {
+    return { label: "Paused", dotClass: "bg-gray-400" };
+  }
+  if (s === "failed" || s === "cancelled") {
+    return { label: s.charAt(0).toUpperCase() + s.slice(1), dotClass: "bg-rose-500" };
+  }
+  if (s === "completed" || s === "confirmed") {
+    return { label: s.charAt(0).toUpperCase() + s.slice(1), dotClass: "bg-sky-500" };
+  }
+  return { label: s.charAt(0).toUpperCase() + s.slice(1), dotClass: "bg-amber-500" };
+}
 
 export default function CallQueuePage() {
-  const { activeBusiness } = useBusiness();
-  const [queueItems, setQueueItems] = useState<QueueItem[]>(INITIAL_QUEUE);
+  const { activeBusiness, businessFlows } = useBusiness();
+  const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+
+  const displayedQueue = showAll ? queueItems : queueItems.slice(0, 7);
 
   const loadQueue = () => {
     setIsLoading(true);
     api.queue
       .list()
       .then((items) => {
-        if (items?.length) {
-          setQueueItems(
-            items.map((item: any) => ({
+        setQueueItems(
+          (items || []).map((item: any) => {
+            const matchedFlow = businessFlows.find(
+              (f) => String(f.id) === String(item.flow_id ?? "")
+            );
+            return {
               id: String(item.id),
-              orderId: String(item.order_id || item.orderId || "#0000"),
+              orderId: String(item.order_id || item.orderId || ""),
+              externalOrderId: item.external_order_id ? String(item.external_order_id) : undefined,
               customerName: item.customer_name || item.customerName || "Customer",
               phone: item.phone || "",
-              flowName: item.flow_name || "Default flow",
+              flowName: matchedFlow?.name || item.flow_name || (item.flow_id ? `Flow #${item.flow_id}` : "Default flow"),
               attempts: `${item.attempts ?? 0}/${item.max_attempts ?? 3}`,
-              nextRetryTime: item.next_retry_at || "Queued",
-              status:
-                item.status === "dialing"
-                  ? "Dialing"
-                  : item.status === "paused"
-                  ? "Paused"
-                  : "Queued",
-            }))
-          );
-        }
+              nextRetryTime: item.next_attempt_at
+                ? new Date(item.next_attempt_at).toLocaleString()
+                : "Pending",
+              status: String(item.status || "queued"),
+            };
+          })
+        );
       })
       .catch(() => {})
       .finally(() => setIsLoading(false));
@@ -85,7 +77,7 @@ export default function CallQueuePage() {
 
   useEffect(() => {
     loadQueue();
-  }, [activeBusiness.id]);
+  }, [activeBusiness.id, businessFlows.length]);
 
   return (
     <div className="flex flex-col w-full space-y-6 pb-16">
@@ -114,6 +106,7 @@ export default function CallQueuePage() {
             <thead>
               <tr className="bg-surface-container-low/70 border-b border-outline-variant/20 text-on-surface-variant text-xs font-semibold">
                 <th className="py-3.5 px-5">Order ID</th>
+                <th className="py-3.5 px-5">Ref ID</th>
                 <th className="py-3.5 px-5">Customer</th>
                 <th className="py-3.5 px-5">Flow</th>
                 <th className="py-3.5 px-5">Attempts</th>
@@ -123,30 +116,35 @@ export default function CallQueuePage() {
             <tbody className="divide-y divide-outline-variant/15 text-sm text-on-surface">
               {isLoading && queueItems.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-10 px-5 text-center text-on-surface-variant">
+                  <td colSpan={6} className="py-10 px-5 text-center text-on-surface-variant">
                     Loading queue...
                   </td>
                 </tr>
               ) : queueItems.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-12 text-center text-on-surface-variant font-medium">
+                  <td colSpan={6} className="py-12 text-center text-on-surface-variant font-medium">
                     No calls in queue.
                   </td>
                 </tr>
               ) : (
-                queueItems.map((item) => (
+                displayedQueue.map((item) => {
+                  const statusMeta = formatQueueStatus(item.status);
+                  return (
                   <tr
                     key={item.id}
                     className="hover:bg-purple-500/[0.03] transition-colors"
                   >
                     <td className="py-4 px-5">
                       <span className="font-bold text-sm sm:text-base text-[#9a55ff] dark:text-[#da8cff] tabular-nums">
-                        {item.orderId.startsWith("#") ? item.orderId : `#${item.orderId}`}
+                        #{item.externalOrderId || item.orderId}
                       </span>
+                    </td>
+                    <td className="py-4 px-5 text-xs font-mono font-semibold text-on-surface-variant tabular-nums">
+                      #{item.orderId}
                     </td>
                     <td className="py-4 px-5">
                       <div className="font-bold text-on-surface">{item.customerName}</div>
-                      <div className="text-xs font-mono text-on-surface-variant">{item.phone}</div>
+                      <div className="text-xs text-on-surface-variant tabular-nums">{item.phone}</div>
                     </td>
                     <td className="py-4 px-5 text-on-surface-variant font-medium">
                       {item.flowName}
@@ -157,24 +155,34 @@ export default function CallQueuePage() {
                     <td className="py-4 px-5">
                       <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-on-surface">
                         <span
-                          className={`w-2 h-2 rounded-full ${
-                            item.status === "Dialing"
-                              ? "bg-emerald-500"
-                              : item.status === "Paused"
-                              ? "bg-gray-400"
-                              : "bg-amber-500"
-                          }`}
+                          className={`w-2 h-2 rounded-full ${statusMeta.dotClass}`}
                           aria-hidden="true"
                         />
-                        <span>{item.status}</span>
+                        <span>{statusMeta.label}</span>
                       </span>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
+
+        {queueItems.length > 7 && (
+          <div className="p-4 bg-surface-container-low/30 border-t border-outline-variant/20 flex items-center justify-between px-6 text-xs sm:text-sm">
+            <span className="text-on-surface-variant font-medium">
+              Showing {displayedQueue.length} of {queueItems.length} queued items.
+            </span>
+            <button
+              onClick={() => setShowAll(!showAll)}
+              type="button"
+              className="btn-gradient-primary px-5 py-2 rounded-full text-xs font-bold text-white shadow-xs hover:shadow active:scale-95 transition-all inline-flex items-center gap-2 cursor-pointer"
+            >
+              <span>{showAll ? "Show Less" : `Show All (${queueItems.length} Items)`}</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

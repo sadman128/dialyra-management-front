@@ -75,6 +75,31 @@
     outline-offset: 2px;
     transition: none !important;
   }
+
+  /* Themed Select Dropdowns (Light & Dark Mode) */
+  select {
+    accent-color: #9a55ff;
+  }
+  select:not(.appearance-none) {
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%239a55ff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+    background-size: 14px 14px;
+    padding-right: 2.25rem;
+  }
+  select option {
+    background-color: #ffffff;
+    color: #2e383e;
+  }
+  .dark select:not(.appearance-none) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23c084fc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+  .dark select option {
+    background-color: #18181b;
+    color: #f4f4f5;
+  }
 }
 
 /* Comprehensive Dark Mode Text Legibility (Transforms any dark text tokens to bright high-contrast) */
@@ -327,7 +352,7 @@
 
   .btn-gradient-warning {
     background: linear-gradient(to right, #f6e384, #ffd500);
-    color: inherit;
+    color: #030712 !important;
     border: none;
     box-shadow: 0 4px 12px rgba(255, 213, 0, 0.35);
     transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s cubic-bezier(0.22, 1, 0.36, 1);

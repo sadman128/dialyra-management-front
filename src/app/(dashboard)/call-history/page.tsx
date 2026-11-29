@@ -1,15 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useBusiness } from "@/context/BusinessContext";
-import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { api, CallRecord, CallStatsResponse, formatOrderDisplay } from "@/services/api";
 import {
   History,
   Search,
   ChevronDown,
   Download,
-  Calendar,
-  RotateCw,
   ShoppingBag,
   Hash,
   Clock,
@@ -19,6 +17,7 @@ import {
   AlertCircle,
   Play,
   Volume2,
+  RefreshCw,
 } from "lucide-react";
 
 function formatOutcomeLabel(outcome: string) {
@@ -42,25 +41,131 @@ function formatOutcomeLabel(outcome: string) {
 }
 
 export default function CallHistoryPage() {
-  const { activeBusiness, calls, retryCall, showToast } = useBusiness();
+  const { activeBusiness, calls, callsTotal, refreshCalls, showToast } = useBusiness();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [expandedCallId, setExpandedCallId] = useState<string | null>(null);
   const [playingCallId, setPlayingCallId] = useState<string | null>(null);
-  const [callToRetry, setCallToRetry] = useState<typeof calls[0] | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [loadedCalls, setLoadedCalls] = useState<CallRecord[] | null>(null);
+  const [filteredTotal, setFilteredTotal] = useState<number | null>(null);
+  const [callStats, setCallStats] = useState<CallStatsResponse | null>(null);
 
-  const totalCallsCount = calls.length;
-  const confirmedCount = calls.filter((c) => c.outcome === "CONFIRMED").length;
-  const cancelledCount = calls.filter((c) => c.outcome === "CANCELLED").length;
-  const failedCount = calls.filter(
-    (c) => c.outcome === "NO_ANSWER" || c.outcome === "BUSY" || c.outcome === "RETRY_QUEUED"
-  ).length;
+  const loadStats = useCallback(async () => {
+    if (!activeBusiness?.id) return;
+    try {
+      const s = await api.calls.stats();
+      setCallStats(s);
+    } catch {
+      // keep existing fallback counts
+    }
+  }, [activeBusiness?.id]);
 
-  const filtered = calls.filter((c) => {
+  const handleRefresh = async () => {
+    setIsRefreshing(true);
+    try {
+      await Promise.all([
+        showAll
+          ? api.calls
+              .listAll({ status: statusFilter, search })
+              .then((res) => {
+                setLoadedCalls(res.data || []);
+                setFilteredTotal(res.total);
+              })
+          : refreshCalls(7),
+        loadStats(),
+      ]);
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    setShowAll(false);
+    setLoadedCalls(null);
+    setFilteredTotal(null);
+    refreshCalls(7);
+    loadStats();
+    const onFocus = () => {
+      refreshCalls(7);
+      loadStats();
+    };
+    window.addEventListener("focus", onFocus);
+    const interval = setInterval(() => {
+      refreshCalls(7);
+      loadStats();
+    }, 30000);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      clearInterval(interval);
+    };
+  }, [activeBusiness.id, refreshCalls, loadStats]);
+
+  // Fetch filtered recent 7 (or all if showAll) when search or status filter changes
+  useEffect(() => {
+    const hasFilter = search.trim().length > 0 || statusFilter !== "all";
+    if (!hasFilter && !showAll) {
+      setLoadedCalls(null);
+      setFilteredTotal(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = showAll
+          ? await api.calls.listAll({ status: statusFilter, search })
+          : await api.calls.list({ limit: 7, status: statusFilter, search });
+        if (!cancelled) {
+          setLoadedCalls(res.data || []);
+          setFilteredTotal(res.total);
+        }
+      } catch {
+        // fallback cleanly to local filter
+      }
+    }, search.trim() ? 250 : 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [search, statusFilter, showAll, activeBusiness.id]);
+
+  const handleToggleShowAll = async () => {
+    if (showAll) {
+      setShowAll(false);
+      return;
+    }
+    setLoadingMore(true);
+    try {
+      const res = await api.calls.listAll({ status: statusFilter, search });
+      setLoadedCalls(res.data || []);
+      setFilteredTotal(res.total);
+      setShowAll(true);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to load all call history rows.", "error");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const totalCallsCount = callStats?.total_calls ?? Math.max(callsTotal, calls.length);
+  const confirmedCount = callStats?.confirmed_calls ?? calls.filter((c) => c.outcome === "CONFIRMED").length;
+  const cancelledCount = callStats?.cancelled_calls ?? calls.filter((c) => c.outcome === "CANCELLED").length;
+  const failedCount = callStats
+    ? Number(callStats.no_answer_calls || 0) + Number(callStats.busy_calls || 0) + Number(callStats.failed_calls || 0)
+    : calls.filter(
+        (c) => c.outcome === "NO_ANSWER" || c.outcome === "BUSY" || c.outcome === "RETRY_QUEUED"
+      ).length;
+
+  const activeList = loadedCalls ?? calls;
+  const filtered = activeList.filter((c) => {
+    const q = search.toLowerCase();
     const matchesSearch =
-      c.orderId.includes(search) ||
-      c.customerName.toLowerCase().includes(search.toLowerCase()) ||
+      !q ||
+      c.orderId.toLowerCase().includes(q) ||
+      (c.externalOrderId || "").toLowerCase().includes(q) ||
+      c.customerName.toLowerCase().includes(q) ||
       c.normalizedPhone.includes(search);
     const matchesFilter =
       statusFilter === "all" ||
@@ -71,19 +176,40 @@ export default function CallHistoryPage() {
     return matchesSearch && matchesFilter;
   });
 
+  const effectiveTotal = filteredTotal ?? (statusFilter === "all" && !search.trim() ? totalCallsCount : filtered.length);
   const displayedCalls = showAll ? filtered : filtered.slice(0, 7);
 
   const toggleExpand = (id: string) => {
     setExpandedCallId(expandedCallId === id ? null : id);
   };
 
-  const handleExportCSV = () => {
+  const handleExportCSV = async () => {
     showToast("Generating call_history.csv export...", "info");
+    let exportRows = filtered;
+    if (!showAll && effectiveTotal > filtered.length) {
+      try {
+        const res = await api.calls.listAll({ status: statusFilter, search });
+        exportRows = res.data || filtered;
+      } catch {
+        // fallback to currently loaded rows
+      }
+    }
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const headers = "Order ID,Customer,Phone,DTMF Key,Attempts,Duration(s),Cost,Outcome,Started At\n";
-    const rows = filtered
+    const rows = exportRows
       .map(
         (c) =>
-          `"${c.orderId}","${c.customerName}","${c.normalizedPhone}","${c.dtmfKey || "None"}","${c.attempts.length}","${c.durationSec}","${c.costAmount}","${c.outcome}","${c.startedAt}"`
+          [
+            esc(c.externalOrderId || c.orderId),
+            esc(c.customerName),
+            esc(c.normalizedPhone),
+            esc(c.dtmfKey || "None"),
+            esc(c.attemptNumber),
+            esc(c.durationSec),
+            esc(c.costAmount),
+            esc(c.outcome),
+            esc(c.startedAt || c.createdAt),
+          ].join(",")
       )
       .join("\n");
     const blob = new Blob([headers + rows], { type: "text/csv;charset=utf-8;" });
@@ -106,11 +232,20 @@ export default function CallHistoryPage() {
           </span>
           Call History
         </h1>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
           <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-on-surface-variant">
             <span className="w-2 h-2 rounded-full bg-emerald-500" />
             <span>{totalCallsCount} calls recorded</span>
           </span>
+          <button
+            onClick={handleRefresh}
+            type="button"
+            className="px-4 py-2 rounded-full bg-white dark:bg-[#121215] border border-outline-variant/30 dark:border-zinc-800 text-on-surface hover:bg-surface-container text-xs sm:text-sm font-bold inline-flex items-center gap-2 shadow-2xs transition-all active:scale-95 cursor-pointer"
+            aria-label="Refresh call history"
+          >
+            <RefreshCw size={15} className={`text-[#9a55ff] ${isRefreshing ? "animate-spin" : ""}`} />
+            <span>Refresh</span>
+          </button>
         </div>
       </div>
 
@@ -153,17 +288,8 @@ export default function CallHistoryPage() {
           ))}
         </div>
 
-        {/* Right: Date Range & Export */}
+        {/* Right: Export */}
         <div className="flex items-center gap-2.5 shrink-0 flex-wrap sm:flex-nowrap">
-          <button
-            onClick={() => showToast("Filtering by Today's date range", "info")}
-            className="bg-surface-container-low hover:bg-surface-container text-on-surface text-xs sm:text-sm px-3.5 py-2 rounded-full flex items-center gap-1.5 shadow-2xs transition-all border border-outline-variant/30 font-bold active:scale-95 cursor-pointer"
-            type="button"
-          >
-            <Calendar size={15} className="text-[#9a55ff]" />
-            <span>Today</span>
-            <ChevronDown size={14} className="text-on-surface-variant" />
-          </button>
           <button
             onClick={handleExportCSV}
             className="btn-gradient-primary text-white text-xs sm:text-sm px-4 py-2 rounded-full flex items-center gap-1.5 shadow-sm hover:shadow-md transition-all font-bold active:scale-95 cursor-pointer"
@@ -183,14 +309,14 @@ export default function CallHistoryPage() {
               <tr className="bg-surface-container-low/70 text-on-surface-variant text-xs font-semibold border-b border-outline-variant/20">
                 <th className="w-12 px-4 py-3 text-center"></th>
                 <th className="px-5 py-3">Order ID</th>
+                <th className="px-5 py-3">Ref ID</th>
                 <th className="px-5 py-3">Customer Name</th>
                 <th className="px-5 py-3">Phone</th>
                 <th className="px-5 py-3">DTMF Key</th>
-                <th className="px-5 py-3">Attempts</th>
+                <th className="px-5 py-3">Attempt #</th>
                 <th className="px-5 py-3">Duration</th>
                 <th className="px-5 py-3">Cost</th>
                 <th className="px-5 py-3">Outcome Status</th>
-                <th className="px-5 py-3 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-variant/15 text-sm text-on-surface">
@@ -226,7 +352,7 @@ export default function CallHistoryPage() {
                         <td className="px-5 py-3.5">
                           <div className="flex items-center gap-1.5">
                             <span className="font-bold text-sm sm:text-base text-[#9a55ff] dark:text-[#da8cff]">
-                              #{call.orderId}
+                              #{call.externalOrderId || call.orderId}
                             </span>
                             <ShoppingBag size={13} className="text-on-surface-variant/60" />
                           </div>
@@ -234,33 +360,36 @@ export default function CallHistoryPage() {
                             {call.orderAmount}
                           </span>
                         </td>
+                        <td className="px-5 py-3.5 text-sm sm:text-base font-mono font-bold text-on-surface tabular-nums">
+                          #{call.orderId}
+                        </td>
                         <td className="px-5 py-4 font-semibold text-sm text-on-surface">
                           {call.customerName}
                         </td>
-                        <td className="px-5 py-4 font-mono text-sm sm:text-base font-bold text-on-surface tracking-wide">
+                        <td className="px-5 py-4 text-sm sm:text-base font-semibold text-on-surface tabular-nums">
                           {call.normalizedPhone}
                         </td>
                         <td className="px-5 py-4">
                           {call.dtmfKey ? (
-                            <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-surface-container text-on-surface font-mono font-bold text-xs border border-outline-variant/30 shadow-2xs">
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-surface-container text-on-surface font-semibold text-xs border border-outline-variant/30 shadow-2xs tabular-nums">
                               <span>Key {call.dtmfKey}</span>
                             </span>
                           ) : (
-                            <span className="text-xs text-on-surface-variant font-mono">—</span>
+                            <span className="text-xs text-on-surface-variant">—</span>
                           )}
                         </td>
                         <td className="px-5 py-4">
-                          <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-surface-container text-on-surface text-xs font-semibold border border-outline-variant/30">
-                            Attempt {call.attempts.length} of 3
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-surface-container text-on-surface text-xs font-bold border border-outline-variant/30 tabular-nums">
+                            #{call.attemptNumber}
                           </span>
                         </td>
                         <td className="px-5 py-4">
-                          <span className="text-xs sm:text-sm font-mono font-medium text-on-surface">
+                          <span className="text-xs sm:text-sm font-medium text-on-surface tabular-nums">
                             {call.durationSec > 0 ? `${call.durationSec}s` : "0s"}
                           </span>
                         </td>
                         <td className="px-5 py-4">
-                          <span className="text-xs sm:text-sm font-mono font-bold text-on-surface">
+                          <span className="text-xs sm:text-sm font-semibold text-on-surface tabular-nums">
                             ৳ {call.costAmount ? call.costAmount.toFixed(2) : "0.00"}
                           </span>
                         </td>
@@ -284,22 +413,6 @@ export default function CallHistoryPage() {
                             </span>
                           )}
                         </td>
-                        <td className="px-5 py-4 text-right" onClick={(e) => e.stopPropagation()}>
-                          {call.canRetry ? (
-                            <button
-                              onClick={() => setCallToRetry(call)}
-                              className="w-[84px] h-[30px] rounded-full btn-gradient-warning text-gray-950 font-bold shadow-xs hover:shadow active:scale-95 transition-all inline-flex items-center justify-center gap-1.5 text-xs cursor-pointer"
-                              type="button"
-                              title="Retry Call"
-                              aria-label="Retry Call"
-                            >
-                              <RotateCw size={13} className="text-gray-950" />
-                              <span>Retry</span>
-                            </button>
-                          ) : (
-                            <span className="text-on-surface-variant/40">—</span>
-                          )}
-                        </td>
                       </tr>
 
                       {/* Expandable Multi-Attempt Redial Timeline */}
@@ -310,37 +423,46 @@ export default function CallHistoryPage() {
                               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant/15 pb-2.5">
                                 <div className="flex items-center gap-2">
                                   <span className="text-xs font-semibold text-[#9a55ff]">
-                                    Call Session Diagnostics for Order #{call.orderId}
+                                    Call Session Diagnostics for Order {formatOrderDisplay(call.externalOrderId, call.orderId)}
                                   </span>
                                   <span className="text-[11px] font-mono text-on-surface-variant bg-surface-container-low px-2 py-0.5 rounded-md border border-outline-variant/20">
                                     Trunk: Trunk #20 (PJSIP Main)
                                   </span>
                                 </div>
-                                {call.recordingUrl ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (playingCallId === call.id) {
-                                        setPlayingCallId(null);
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      const rec = await api.calls.getRecording(call.id);
+                                      if (!rec.available) {
+                                        showToast(rec.message || "Audio recording feature is not available yet.", "info");
                                       } else {
                                         setPlayingCallId(call.id);
-                                        showToast(`Playing recording for order #${call.orderId}`, "info");
                                       }
-                                    }}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full btn-gradient-primary text-white text-xs font-bold shadow-xs hover:shadow transition active:scale-95 cursor-pointer"
-                                  >
-                                    <Play size={12} className={playingCallId === call.id ? "animate-pulse" : ""} />
-                                    <span>{playingCallId === call.id ? "Playing Audio..." : "Play Recording"}</span>
-                                  </button>
-                                ) : (
-                                  <span className="text-[11px] text-on-surface-variant font-medium">
-                                    No audio recording (call unanswered)
-                                  </span>
-                                )}
+                                    } catch {
+                                      showToast("Audio recording feature is not available yet.", "info");
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full btn-gradient-primary text-white text-xs font-bold shadow-xs hover:shadow transition active:scale-95 cursor-pointer"
+                                >
+                                  <Play size={12} />
+                                  <span>Play Recording</span>
+                                </button>
                               </div>
 
                               <div className="space-y-2">
-                                {call.attempts.map((att, idx) => (
+                                {(call.attempts && call.attempts.length > 0
+                                  ? call.attempts
+                                  : [
+                                      {
+                                        attemptNumber: call.attemptNumber || 1,
+                                        startedAt: call.startedAt || call.createdAt,
+                                        durationSec: call.durationSec || 0,
+                                        costAmount: call.costAmount || 0,
+                                        outcome: call.outcome,
+                                      },
+                                    ]
+                                ).map((att, idx) => (
                                  <div
                                     key={idx}
                                     className="flex items-center justify-between p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20 text-xs sm:text-sm font-medium"
@@ -360,7 +482,7 @@ export default function CallHistoryPage() {
 
                                     <div className="flex items-center gap-3">
                                       <span className="text-on-surface font-mono font-semibold">
-                                        Cost: ৳ {att.costAmount.toFixed(2)}
+                                        Cost: ৳ {(att.costAmount ?? 0).toFixed(2)}
                                       </span>
                                       <span className="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface">
                                         <span
@@ -392,37 +514,29 @@ export default function CallHistoryPage() {
         </div>
 
         {/* Paging Footer with Show All Button */}
-        {filtered.length > 7 && (
+        {(effectiveTotal > 7 || showAll) && (
           <div className="p-4 bg-surface-container-low/30 border-t border-outline-variant/20 flex items-center justify-between px-6 text-xs sm:text-sm">
             <span className="text-on-surface-variant font-medium">
-              Showing {displayedCalls.length} of {filtered.length} calls recorded.
+              Showing {displayedCalls.length} of {effectiveTotal} calls recorded.
             </span>
             <button
-              onClick={() => setShowAll(!showAll)}
-              className="btn-gradient-primary px-5 py-2 rounded-full text-xs font-bold text-white shadow-xs hover:shadow active:scale-95 transition-all inline-flex items-center gap-2 cursor-pointer"
+              onClick={handleToggleShowAll}
+              disabled={loadingMore}
+              type="button"
+              className="btn-gradient-primary px-5 py-2 rounded-full text-xs font-bold text-white shadow-xs hover:shadow active:scale-95 transition-all inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
             >
-              <span>{showAll ? "Show Less" : `Show All (${filtered.length} Calls)`}</span>
+              {loadingMore && <RefreshCw size={13} className="animate-spin" />}
+              <span>
+                {loadingMore
+                  ? "Loading..."
+                  : showAll
+                  ? "Show Less"
+                  : `Show All (${effectiveTotal} Calls)`}
+              </span>
             </button>
           </div>
         )}
       </div>
-
-      {/* Retry Call Confirmation Modal */}
-      <ConfirmModal
-        isOpen={!!callToRetry}
-        onClose={() => setCallToRetry(null)}
-        onConfirm={() => {
-          if (callToRetry) {
-            retryCall(callToRetry.orderId);
-            setCallToRetry(null);
-          }
-        }}
-        title="Retry Call"
-        description={`Are you sure you want to trigger an immediate outbound phone call for Order #${callToRetry?.orderId} to ${callToRetry?.customerName} (${callToRetry?.normalizedPhone})?`}
-        confirmText="Retry Now"
-        variant="warning"
-        icon="history"
-      />
     </div>
   );
 }

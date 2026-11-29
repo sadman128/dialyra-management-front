@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useBusiness } from "@/context/BusinessContext";
+import { api } from "@/services/api";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import {
   Network,
@@ -32,34 +33,39 @@ interface Department {
 }
 
 export default function DepartmentsPage() {
-  const { showToast } = useBusiness();
+  const { activeBusiness, showToast } = useBusiness();
 
-  const [departments, setDepartments] = useState<Department[]>([
-    {
-      id: "dept-1",
-      name: "Customer Support",
-      queueNumber: "4001",
-      priority: "Priority Inbound",
-      strategy: "Round Robin",
-      strategyDesc: "Distribute calls evenly",
-      timeout: "30s",
-      fallback: "Voicemail",
-      agentCount: 3,
-      status: "Active",
-    },
-    {
-      id: "dept-2",
-      name: "Order Escalations",
-      queueNumber: "4002",
-      priority: "Urgent Delivery",
-      strategy: "Simultaneous Ring",
-      strategyDesc: "Ring all phones together",
-      timeout: "20s",
-      fallback: "Supervisor #103",
-      agentCount: 2,
-      status: "Active",
-    },
-  ]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+
+  const loadDepartments = useCallback(async () => {
+    if (!activeBusiness?.id) {
+      setDepartments([]);
+      return;
+    }
+    try {
+      const items = await api.departments.list();
+      setDepartments(
+        items.map((d: any) => ({
+          id: String(d.id),
+          name: d.name || `Department #${d.id}`,
+          queueNumber: String(d.metadata?.queue_number || d.queue_number || d.id),
+          priority: d.description || "Standard Queue",
+          strategy: d.ring_strategy === "ring_all" || d.strategy === "simultaneous" ? "Simultaneous Ring" : "Round Robin",
+          strategyDesc: d.ring_strategy === "ring_all" || d.strategy === "simultaneous" ? "Ring all phones together" : "Distribute calls evenly",
+          timeout: d.metadata?.timeout ? `${d.metadata.timeout}s` : "30s",
+          fallback: d.metadata?.fallback || "Voicemail",
+          agentCount: Number(d.agent_count ?? 0),
+          status: d.is_active === false || d.status === "inactive" ? "Inactive" : "Active",
+        }))
+      );
+    } catch {
+      setDepartments([]);
+    }
+  }, [activeBusiness?.id]);
+
+  useEffect(() => {
+    loadDepartments();
+  }, [loadDepartments]);
 
   // Modals state
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -75,13 +81,8 @@ export default function DepartmentsPage() {
     }));
   };
 
-  // Close modals on focus loss or Escape
+  // Close modals on Escape
   React.useEffect(() => {
-    const handleBlur = () => {
-      setAddModalOpen(false);
-      setEditModalOpen(false);
-      setDeptToDelete(null);
-    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setAddModalOpen(false);
@@ -89,10 +90,8 @@ export default function DepartmentsPage() {
         setDeptToDelete(null);
       }
     };
-    window.addEventListener("blur", handleBlur);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.removeEventListener("blur", handleBlur);
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, []);
@@ -129,60 +128,69 @@ export default function DepartmentsPage() {
     setEditModalOpen(true);
   };
 
-  const handleSaveAdd = (e: React.FormEvent) => {
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleSaveAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name.trim()) return;
-
-    const newDept: Department = {
-      id: `dept-${Date.now()}`,
-      name: formData.name,
-      queueNumber: formData.queueNumber,
-      priority: "Standard Queue",
-      strategy: formData.strategy,
-      strategyDesc:
-        formData.strategy === "Round Robin"
-          ? "Distribute calls evenly"
-          : "Ring all phones together",
-      timeout: formData.timeout,
-      fallback: formData.fallback,
-      agentCount: 1,
-      status: "Active",
-    };
-
-    setDepartments([...departments, newDept]);
-    setAddModalOpen(false);
-    showToast(`Department "${formData.name}" created`, "success");
+    if (isSubmitting || !formData.name.trim()) return;
+    setIsSubmitting(true);
+    try {
+      await api.departments.create({
+        name: formData.name.trim(),
+        strategy: formData.strategy === "Simultaneous Ring" ? "simultaneous" : "round_robin",
+        status: "active",
+        metadata: {
+          queue_number: formData.queueNumber,
+          timeout: parseInt(formData.timeout, 10) || 30,
+          fallback: formData.fallback,
+        },
+      });
+      await loadDepartments();
+      setAddModalOpen(false);
+      showToast(`Department "${formData.name}" created`, "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to create department", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedDept || !formData.name.trim()) return;
-
-    setDepartments((prev) =>
-      prev.map((d) =>
-        d.id === selectedDept.id
-          ? {
-              ...d,
-              name: formData.name,
-              queueNumber: formData.queueNumber,
-              strategy: formData.strategy,
-              strategyDesc:
-                formData.strategy === "Round Robin"
-                  ? "Distribute calls evenly"
-                  : "Ring all phones together",
-              timeout: formData.timeout,
-              fallback: formData.fallback,
-            }
-          : d
-      )
-    );
-    setEditModalOpen(false);
-    showToast(`Department "${formData.name}" updated`, "success");
+    if (isSubmitting || !selectedDept || !formData.name.trim()) return;
+    setIsSubmitting(true);
+    try {
+      await api.departments.update(selectedDept.id, {
+        name: formData.name.trim(),
+        strategy: formData.strategy === "Simultaneous Ring" ? "simultaneous" : "round_robin",
+        metadata: {
+          queue_number: formData.queueNumber,
+          timeout: parseInt(formData.timeout, 10) || 30,
+          fallback: formData.fallback,
+        },
+      });
+      await loadDepartments();
+      setEditModalOpen(false);
+      showToast(`Department "${formData.name}" updated`, "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to update department", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleDelete = (id: string, name: string) => {
-    setDepartments((prev) => prev.filter((d) => d.id !== id));
-    showToast(`Department "${name}" deleted`, "info");
+  const handleDelete = async (id: string, name: string) => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      await api.departments.delete(id);
+      setDepartments((prev) => prev.filter((d) => d.id !== id));
+      showToast(`Department "${name}" deleted`, "info");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to delete department", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -254,7 +262,14 @@ export default function DepartmentsPage() {
           </div>
           <div className="mt-1 z-10">
             <div className="text-xl sm:text-2xl font-bold text-gray-950 dark:text-white tracking-tight">
-              25s
+              {departments.length > 0
+                ? `${Math.round(
+                    departments.reduce(
+                      (sum, d) => sum + (parseInt(String(d.timeout), 10) || 0),
+                      0
+                    ) / departments.length
+                  )}s`
+                : "0s"}
             </div>
           </div>
         </div>
@@ -346,23 +361,24 @@ export default function DepartmentsPage() {
                         </td>
 
                         <td className="px-5 py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex items-center justify-end gap-2">
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               onClick={() => handleOpenEdit(dept)}
-                              className="px-3 py-1 rounded-full btn-gradient-primary text-white text-xs font-bold shadow-2xs hover:shadow active:scale-95 transition-all cursor-pointer inline-flex items-center gap-1"
+                              className="p-1.5 rounded-lg text-on-surface-variant hover:text-[#9a55ff] hover:bg-surface-container transition cursor-pointer"
+                              title="Edit Department"
+                              aria-label="Edit Department"
                               type="button"
                             >
-                              <Edit3 size={12} />
-                              <span>Edit</span>
+                              <Edit3 size={15} />
                             </button>
                             <button
                               onClick={() => setDeptToDelete(dept)}
-                              className="px-2.5 py-1 rounded-full bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold inline-flex items-center gap-1 transition-all active:scale-95 cursor-pointer shadow-2xs"
+                              className="p-1.5 rounded-lg text-on-surface-variant hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
                               title="Delete Department"
+                              aria-label="Delete Department"
                               type="button"
                             >
-                              <Trash2 size={12} />
-                              <span>Delete</span>
+                              <Trash2 size={15} />
                             </button>
                           </div>
                         </td>
@@ -515,9 +531,10 @@ export default function DepartmentsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="btn-gradient-primary px-5 py-2 rounded-full text-xs font-bold text-white shadow-sm"
+                  disabled={isSubmitting}
+                  className="btn-gradient-primary px-5 py-2 rounded-full text-xs font-bold text-white shadow-sm disabled:opacity-50"
                 >
-                  Save Department
+                  {isSubmitting ? "Saving..." : "Save Department"}
                 </button>
               </div>
             </form>
@@ -618,9 +635,10 @@ export default function DepartmentsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="btn-gradient-primary px-5 py-2 rounded-full text-xs font-bold text-white shadow-sm"
+                  disabled={isSubmitting}
+                  className="btn-gradient-primary px-5 py-2 rounded-full text-xs font-bold text-white shadow-sm disabled:opacity-50"
                 >
-                  Save Changes
+                  {isSubmitting ? "Saving..." : "Save Changes"}
                 </button>
               </div>
             </form>

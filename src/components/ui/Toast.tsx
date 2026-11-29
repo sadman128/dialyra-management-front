@@ -108,7 +108,7 @@ export function ToastCard({
       onClick={onDismiss}
       className="pointer-events-auto relative overflow-hidden rounded-lg shadow-xl shadow-black/20 dark:shadow-black/50 transition-all duration-200 transform translate-y-0
         w-[400px] max-w-[calc(100vw-32px)] min-h-[82px] bg-white text-slate-800 border border-slate-200/90
-        dark:bg-[#1e2638] dark:text-zinc-100 dark:border-slate-700/60
+        dark:bg-[#121215] dark:text-zinc-100 dark:border-zinc-800
         px-5 py-4 flex flex-col justify-center cursor-pointer select-none"
     >
       {/* Left Inset Accent Strip */}

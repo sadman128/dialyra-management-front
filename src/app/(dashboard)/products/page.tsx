@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useBusiness } from "@/context/BusinessContext";
-import { ProductItem } from "@/mock/mockData";
+import { ProductItem } from "@/services/api";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import {
   Package,
@@ -44,6 +44,12 @@ export default function ProductsPage() {
   const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
   const [productToDelete, setProductToDelete] = useState<ProductItem | null>(null);
 
+  // Multi-select bulk actions state
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkFlowId, setBulkFlowId] = useState("");
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [isBulkWorking, setIsBulkWorking] = useState(false);
+
   // Add Product Form State
   const [newProductId, setNewProductId] = useState("");
   const [newProductName, setNewProductName] = useState("");
@@ -65,18 +71,24 @@ export default function ProductsPage() {
 
   const hasFlows = businessFlows.length > 0;
 
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [activeBusiness.id]);
+
   // Set default flow when Add modal opens or activeBusiness changes
   useEffect(() => {
     if (defaultFlow) {
       setNewProductFlowId(defaultFlow.id);
+      setBulkFlowId((prev) => prev || defaultFlow.id);
     } else if (businessFlows.length > 0) {
       setNewProductFlowId(businessFlows[0].id);
+      setBulkFlowId((prev) => prev || businessFlows[0].id);
     } else {
       setNewProductFlowId("");
     }
   }, [defaultFlow, businessFlows, addModalOpen]);
 
-  // Close modals on Escape, window blur, or backdrop click
+  // Close modals on Escape key
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -86,17 +98,10 @@ export default function ProductsPage() {
         setProductToDelete(null);
       }
     };
-    const handleBlur = () => {
-      setAddModalOpen(false);
-      setUploadModalOpen(false);
-      setEditingProduct(null);
-    };
 
     window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("blur", handleBlur);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("blur", handleBlur);
     };
   }, []);
 
@@ -130,9 +135,12 @@ export default function ProductsPage() {
     setAddModalOpen(true);
   };
 
+  const [isProductSubmitting, setIsProductSubmitting] = useState(false);
+
   // Submit Add Product
-  const handleAddSubmit = (e: React.FormEvent) => {
+  const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isProductSubmitting) return;
     if (!newProductId.trim() || !newProductName.trim()) {
       showToast("Product ID and Name are required.", "warning");
       return;
@@ -144,17 +152,23 @@ export default function ProductsPage() {
 
     const assignedFlow = businessFlows.find((f) => f.id === newProductFlowId) || defaultFlow || businessFlows[0];
 
-    addProduct({
-      businessId: activeBusiness.id,
-      external_id: newProductId.trim(),
-      productId: newProductId.trim(),
-      name: newProductName.trim(),
-      flowId: assignedFlow.id,
-      flowName: assignedFlow.name,
-      price: newProductPrice.trim() || undefined,
-    });
-
-    setAddModalOpen(false);
+    setIsProductSubmitting(true);
+    try {
+      await addProduct({
+        businessId: activeBusiness.id,
+        external_id: newProductId.trim(),
+        productId: newProductId.trim(),
+        name: newProductName.trim(),
+        flowId: assignedFlow.id,
+        flowName: assignedFlow.name,
+        price: newProductPrice.trim() || undefined,
+      });
+      setAddModalOpen(false);
+    } catch {
+      // addProduct displays toast; keep modal open so user can fix input
+    } finally {
+      setIsProductSubmitting(false);
+    }
   };
 
   // Open Edit Modal
@@ -167,9 +181,9 @@ export default function ProductsPage() {
   };
 
   // Submit Edit Product
-  const handleEditSubmit = (e: React.FormEvent) => {
+  const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingProduct) return;
+    if (isProductSubmitting || !editingProduct) return;
     if (!editProductId.trim() || !editProductName.trim()) {
       showToast("Product ID and Name are required.", "warning");
       return;
@@ -177,17 +191,23 @@ export default function ProductsPage() {
 
     const targetFlow = businessFlows.find((f) => f.id === editProductFlowId) || defaultFlow || businessFlows[0];
 
-    updateProduct({
-      ...editingProduct,
-      external_id: editProductId.trim(),
-      productId: editProductId.trim(),
-      name: editProductName.trim(),
-      flowId: targetFlow ? targetFlow.id : editingProduct.flowId,
-      flowName: targetFlow ? targetFlow.name : editingProduct.flowName,
-      price: editProductPrice.trim() || undefined,
-    });
-
-    setEditingProduct(null);
+    setIsProductSubmitting(true);
+    try {
+      await updateProduct({
+        ...editingProduct,
+        external_id: editProductId.trim(),
+        productId: editProductId.trim(),
+        name: editProductName.trim(),
+        flowId: targetFlow ? targetFlow.id : editingProduct.flowId,
+        flowName: targetFlow ? targetFlow.name : editingProduct.flowName,
+        price: editProductPrice.trim() || undefined,
+      });
+      setEditingProduct(null);
+    } catch {
+      // updateProduct displays toast; keep modal open so user can retry
+    } finally {
+      setIsProductSubmitting(false);
+    }
   };
 
   // Handle Quick Inline Flow Switch
@@ -195,6 +215,58 @@ export default function ProductsPage() {
     const flow = businessFlows.find((f) => f.id === newFlowId);
     if (flow) {
       updateProductFlow(productId, flow.id, flow.name);
+    }
+  };
+
+  const allVisibleSelected =
+    filteredProducts.length > 0 &&
+    filteredProducts.every((p) => selectedIds.includes(String(p.id)));
+
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) {
+      const visibleSet = new Set(filteredProducts.map((p) => String(p.id)));
+      setSelectedIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      const merged = new Set([...selectedIds, ...filteredProducts.map((p) => String(p.id))]);
+      setSelectedIds(Array.from(merged));
+    }
+  };
+
+  const toggleSelectOne = (id: string | number) => {
+    const key = String(id);
+    setSelectedIds((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
+    );
+  };
+
+  const handleBulkUpdateFlow = async () => {
+    if (selectedIds.length === 0) return;
+    const flow = businessFlows.find((f) => String(f.id) === String(bulkFlowId)) || defaultFlow || businessFlows[0];
+    if (!flow) {
+      showToast("Please select a flow first.", "warning");
+      return;
+    }
+    setIsBulkWorking(true);
+    try {
+      await Promise.all(selectedIds.map((id) => updateProductFlow(id, flow.id, flow.name)));
+      showToast(`Updated flow to "${flow.name}" for ${selectedIds.length} product(s)`, "success");
+      setSelectedIds([]);
+    } catch {
+      showToast("Some products failed to update flow.", "error");
+    } finally {
+      setIsBulkWorking(false);
+    }
+  };
+
+  const handleBulkDeleteConfirm = async () => {
+    if (selectedIds.length === 0) return;
+    setIsBulkWorking(true);
+    try {
+      await Promise.all(selectedIds.map((id) => deleteProduct(id)));
+      setSelectedIds([]);
+      setBulkDeleteOpen(false);
+    } finally {
+      setIsBulkWorking(false);
     }
   };
 
@@ -398,12 +470,73 @@ export default function ProductsPage() {
           </div>
         </div>
 
+        {/* Bulk Action Toolbar */}
+        {selectedIds.length > 0 && (
+          <div className="px-4 sm:px-5 py-3 bg-[#9a55ff]/10 border-b border-[#9a55ff]/20 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm font-bold text-on-surface">
+              <span className="px-2.5 py-0.5 rounded-full bg-[#9a55ff] text-white text-xs">
+                {selectedIds.length} selected
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="text-xs text-on-surface-variant hover:text-on-surface underline cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={bulkFlowId}
+                onChange={(e) => setBulkFlowId(e.target.value)}
+                disabled={isBulkWorking || !hasFlows}
+                className="bg-white dark:bg-[#18181b] text-on-surface text-xs font-semibold px-3 py-1.5 rounded-full border border-outline-variant/30 focus:outline-none focus:border-[#9a55ff] cursor-pointer"
+              >
+                {businessFlows.map((flow) => (
+                  <option key={flow.id} value={flow.id}>
+                    {flow.name} {flow.isDefault ? "(Default)" : ""}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                disabled={isBulkWorking || !hasFlows}
+                onClick={handleBulkUpdateFlow}
+                className="px-4 py-1.5 rounded-full btn-gradient-primary text-white text-xs font-bold shadow-xs hover:shadow disabled:opacity-50 cursor-pointer"
+              >
+                {isBulkWorking ? "Updating..." : "Update Flow"}
+              </button>
+
+              <button
+                type="button"
+                disabled={isBulkWorking}
+                onClick={() => setBulkDeleteOpen(true)}
+                className="px-4 py-1.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 size={13} />
+                <span>Delete Selected</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Table Content */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse" style={{ minWidth: "840px" }}>
+          <table className="w-full text-left border-collapse" style={{ minWidth: "880px" }}>
             <thead>
               <tr className="bg-surface-container-low/70 text-on-surface-variant text-xs font-semibold border-b border-outline-variant/20">
-                <th className="px-5 py-3 w-14">#</th>
+                <th className="pl-5 pr-2 py-3 w-10">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAll}
+                    aria-label="Select all products"
+                    className="w-4 h-4 rounded text-[#9a55ff] focus:ring-[#9a55ff]/30 cursor-pointer"
+                  />
+                </th>
+                <th className="px-4 py-3 w-12">#</th>
                 <th className="px-5 py-3">Product ID</th>
                 <th className="px-5 py-3">External ID</th>
                 <th className="px-5 py-3">Product Name</th>
@@ -415,7 +548,7 @@ export default function ProductsPage() {
             <tbody className="divide-y divide-outline-variant/15 text-sm text-on-surface">
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-on-surface-variant">
+                  <td colSpan={8} className="py-12 text-center text-on-surface-variant">
                     <div className="flex flex-col items-center justify-center space-y-2">
                       <Package size={32} className="text-on-surface-variant/40" />
                       <p className="font-semibold text-sm">
@@ -437,16 +570,29 @@ export default function ProductsPage() {
                 </tr>
               ) : (
                 filteredProducts.map((p, index) => {
-                  const isCurrentDefaultFlow = defaultFlow?.id === p.flowId;
+                  const isCurrentDefaultFlow = String(defaultFlow?.id || "") === String(p.flowId || "");
                   const internalProductId = String(p.id).replace(/^EXT-/i, "");
                   const externalProductId = p.external_id || p.productId || "-";
                   return (
                     <tr
                       key={p.id}
-                      className="hover:bg-surface-container-lowest/70 transition-colors"
+                      className={`hover:bg-surface-container-lowest/70 transition-colors ${
+                        selectedIds.includes(String(p.id)) ? "bg-[#9a55ff]/[0.04]" : ""
+                      }`}
                     >
+                      {/* Checkbox */}
+                      <td className="pl-5 pr-2 py-3.5">
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.includes(String(p.id))}
+                          onChange={() => toggleSelectOne(p.id)}
+                          aria-label={`Select ${p.name}`}
+                          className="w-4 h-4 rounded text-[#9a55ff] focus:ring-[#9a55ff]/30 cursor-pointer"
+                        />
+                      </td>
+
                       {/* Index */}
-                      <td className="px-5 py-3.5 text-xs text-on-surface-variant font-mono">
+                      <td className="px-4 py-3.5 text-xs text-on-surface-variant font-mono">
                         {index + 1}
                       </td>
 
@@ -651,9 +797,10 @@ export default function ProductsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="btn-gradient-primary text-white font-bold text-xs px-5 py-2 rounded-full shadow-md hover:shadow-lg transition active:scale-95 cursor-pointer"
+                  disabled={isProductSubmitting}
+                  className="btn-gradient-primary text-white font-bold text-xs px-5 py-2 rounded-full shadow-md hover:shadow-lg transition active:scale-95 cursor-pointer disabled:opacity-50"
                 >
-                  Add Product
+                  {isProductSubmitting ? "Adding..." : "Add Product"}
                 </button>
               </div>
             </form>
@@ -753,9 +900,10 @@ export default function ProductsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="btn-gradient-primary text-white font-bold text-xs px-5 py-2 rounded-full shadow-md hover:shadow-lg transition active:scale-95 cursor-pointer"
+                  disabled={isProductSubmitting}
+                  className="btn-gradient-primary text-white font-bold text-xs px-5 py-2 rounded-full shadow-md hover:shadow-lg transition active:scale-95 cursor-pointer disabled:opacity-50"
                 >
-                  Save Changes
+                  {isProductSubmitting ? "Saving..." : "Save Changes"}
                 </button>
               </div>
             </form>
@@ -884,8 +1032,20 @@ export default function ProductsPage() {
           }
         }}
         title="Delete Product"
-        description={`Are you sure you want to remove "${productToDelete?.name}" (${productToDelete?.productId}) from the catalog?`}
+        description={`Are you sure you want to remove "${productToDelete?.name}" (${productToDelete?.external_id || productToDelete?.productId || productToDelete?.id}) from the catalog?`}
         confirmText="Delete"
+        variant="danger"
+        icon="delete"
+      />
+
+      {/* 5. Bulk Delete Confirmation Modal */}
+      <ConfirmModal
+        isOpen={bulkDeleteOpen}
+        onClose={() => !isBulkWorking && setBulkDeleteOpen(false)}
+        onConfirm={handleBulkDeleteConfirm}
+        title="Delete Selected Products"
+        description={`Are you sure you want to permanently remove ${selectedIds.length} selected product(s) from the catalog?`}
+        confirmText={isBulkWorking ? "Deleting..." : `Delete ${selectedIds.length} Products`}
         variant="danger"
         icon="delete"
       />

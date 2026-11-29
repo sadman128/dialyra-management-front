@@ -2,9 +2,9 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useParams } from "next/navigation";
 import { useBusiness } from "@/context/BusinessContext";
-import { AudioAsset, mockDepartments } from "@/mock/mockData";
+import { api, AudioAsset, DepartmentItem, getAccessToken, getActiveBusinessId } from "@/services/api";
 import { Icon } from "@/components/ui/Icon";
 
 export interface DtmfActionItem {
@@ -589,13 +589,26 @@ function MessageAudioConfig({
 
 export default function FlowBuilderPage() {
   const router = useRouter();
-  const { showToast, audioAssets, addAudioAsset } = useBusiness();
+  const params = useParams();
+  const flowIdParam = String(params?.id || "new");
+  const isNewFlow = flowIdParam === "new";
+  const draftStorageKey = `dialyra_flow_draft_${flowIdParam}`;
+  const { showToast, audioAssets, addAudioAsset, refreshWorkspace } = useBusiness();
+  const [departments, setDepartments] = useState<DepartmentItem[]>([]);
+
+  useEffect(() => {
+    api.departments
+      .list()
+      .then((items) => setDepartments(items))
+      .catch(() => {});
+  }, []);
 
   // Audio Playback
   const [playingAudioUrl, setPlayingAudioUrl] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioBlobUrlRef = useRef<string | null>(null);
 
-  const toggleAudioPlay = (url?: string) => {
+  const toggleAudioPlay = async (url?: string) => {
     if (!url) {
       showToast("No audio file URL available", "warning");
       return;
@@ -605,15 +618,38 @@ export default function FlowBuilderPage() {
         audioRef.current.pause();
       }
       setPlayingAudioUrl(null);
-    } else {
+      return;
+    }
+    try {
       if (audioRef.current) {
         audioRef.current.pause();
       }
-      const audio = new Audio(url);
+      if (audioBlobUrlRef.current) {
+        URL.revokeObjectURL(audioBlobUrlRef.current);
+        audioBlobUrlRef.current = null;
+      }
+      const token = getAccessToken();
+      const bizId = getActiveBusinessId();
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      if (bizId) headers["X-Business-ID"] = bizId;
+      const res = await fetch(url, { headers });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      audioBlobUrlRef.current = objectUrl;
+      const audio = new Audio(objectUrl);
       audioRef.current = audio;
-      audio.play().catch(() => {});
       audio.onended = () => setPlayingAudioUrl(null);
+      audio.onerror = () => {
+        setPlayingAudioUrl(null);
+        showToast("Unable to decode audio preview", "error");
+      };
       setPlayingAudioUrl(url);
+      await audio.play();
+    } catch {
+      setPlayingAudioUrl(null);
+      showToast("Audio preview unavailable", "warning");
     }
   };
 
@@ -621,6 +657,9 @@ export default function FlowBuilderPage() {
     return () => {
       if (audioRef.current) {
         audioRef.current.pause();
+      }
+      if (audioBlobUrlRef.current) {
+        URL.revokeObjectURL(audioBlobUrlRef.current);
       }
     };
   }, []);
@@ -630,37 +669,55 @@ export default function FlowBuilderPage() {
   const [uploadCallback, setUploadCallback] = useState<((id: string) => void) | null>(null);
   const [newAudioName, setNewAudioName] = useState("");
   const [newAudioCategory, setNewAudioCategory] = useState<"ivr_prompt" | "hold_music" | "voicemail">("ivr_prompt");
+  const [newAudioFile, setNewAudioFile] = useState<File | null>(null);
+  const [uploadingAudio, setUploadingAudio] = useState(false);
 
   const handleOpenUploadModal = (callback: (audioId: string) => void) => {
     setUploadCallback(() => callback);
     setNewAudioName("");
+    setNewAudioFile(null);
     setUploadModalOpen(true);
   };
 
-  const handleUploadAudioSubmit = (e: React.FormEvent) => {
+  const handleUploadAudioSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newAudioName.trim()) return;
-    const fileName =
-      newAudioName.endsWith(".wav") || newAudioName.endsWith(".mp3")
-        ? newAudioName.trim()
-        : `${newAudioName.trim()}.wav`;
-
-    const created = addAudioAsset({
-      name: fileName,
-      category: newAudioCategory,
-      durationSec: 10,
-      fileSizeBytes: 160000,
-      fileSizeFormatted: "160 KB",
-      referencedByFlows: [flowName],
-      url: "https://actions.google.com/sounds/v1/emergency/beeper_emergency_call.ogg",
-      codec: "PCM 16-bit 8000Hz / Mono",
-    });
-
-    if (uploadCallback) {
-      uploadCallback(created.id);
+    if (!newAudioFile) {
+      showToast("Please select an audio file to upload.", "error");
+      return;
     }
-    setUploadModalOpen(false);
-    setNewAudioName("");
+    const label = newAudioName.trim() || newAudioFile.name;
+    setUploadingAudio(true);
+    try {
+      const formData = new FormData();
+      formData.append("name", label);
+      formData.append("category", newAudioCategory);
+      formData.append("file", newAudioFile);
+      const uploaded = await api.audio.upload(formData);
+      const sizeBytes = Number(uploaded.file_size ?? uploaded.fileSizeBytes ?? newAudioFile.size);
+      const created = addAudioAsset({
+        id: String(uploaded.id),
+        name: uploaded.name || label,
+        category: (uploaded.category || newAudioCategory) as AudioAsset["category"],
+        durationSec: Number(uploaded.durationSec ?? uploaded.duration ?? 0),
+        fileSizeBytes: sizeBytes,
+        fileSizeFormatted: uploaded.fileSizeFormatted || `${Math.max(1, Math.round(sizeBytes / 1024))} KB`,
+        url: uploaded.url || api.audio.getStreamUrl(uploaded.id),
+        codec: uploaded.codec || (newAudioFile.name.split(".").pop()?.toUpperCase() || "WAV"),
+        createdAt: (uploaded.createdAt || new Date().toISOString()).split("T")[0],
+      });
+
+      if (uploadCallback) {
+        uploadCallback(created.id);
+      }
+      showToast(`Uploaded "${created.name}"`, "success");
+      setUploadModalOpen(false);
+      setNewAudioName("");
+      setNewAudioFile(null);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to upload audio file.", "error");
+    } finally {
+      setUploadingAudio(false);
+    }
   };
 
   // 01. Flow Info
@@ -677,7 +734,7 @@ export default function FlowBuilderPage() {
       description: "First message customers hear to confirm or cancel order.",
       isStartMenu: true,
       msgType: "Text to Speech",
-      instructionMsg: "Press 1 to confirm your order, press 2 to cancel, press 3 to talk to support.",
+      instructionMsg: "Press 1 to confirm your order, press 2 to cancel.",
       instructionAudioId: "audio-1",
       instructionLang: "English",
       instructionVoice: "Standard voice",
@@ -713,19 +770,6 @@ export default function FlowBuilderPage() {
           provider: "Google TTS",
           badgeColor: "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300",
         },
-        {
-          id: "dtmf-3",
-          key: "3",
-          businessAction: "Transfer to department",
-          nextStep: "Transfer to Support (Ext #4001)",
-          messageType: "Text to Speech",
-          message: "Connecting you with customer care. Please hold.",
-          audioId: "audio-3",
-          language: "English",
-          voice: "Standard voice",
-          provider: "Google TTS",
-          badgeColor: "bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300",
-        },
       ],
       invalidMsgType: "Text to Speech",
       invalidMsg: "Sorry, that option is not available.",
@@ -751,6 +795,7 @@ export default function FlowBuilderPage() {
   ]);
 
   const [activeMenuId, setActiveMenuId] = useState<string>("menu-main");
+  const [showAdvancedSections, setShowAdvancedSections] = useState(false);
   const [isPlayingInstruction, setIsPlayingInstruction] = useState(false);
 
   // Add Menu Modal State
@@ -781,8 +826,62 @@ export default function FlowBuilderPage() {
 
   // Validation & Publish State
   const [isValidating, setIsValidating] = useState(false);
+  const [isPublishing, setIsPublishing] = useState(false);
 
-  // Close modals on Escape, window blur, or click outside
+  // Hydrate existing flow from backend or local draft
+  useEffect(() => {
+    let cancelled = false;
+    const loadFlow = async () => {
+      if (typeof window !== "undefined") {
+        try {
+          const rawDraft = localStorage.getItem(draftStorageKey);
+          if (rawDraft) {
+            const parsed = JSON.parse(rawDraft);
+            if (!cancelled && parsed) {
+              if (parsed.flowName) setFlowName(parsed.flowName);
+              if (parsed.flowDescription !== undefined) setFlowDescription(parsed.flowDescription);
+              if (Array.isArray(parsed.menus) && parsed.menus.length > 0) {
+                setMenus(parsed.menus);
+                setActiveMenuId(parsed.menus[0].id);
+              }
+            }
+          }
+        } catch {
+          // ignore malformed draft JSON
+        }
+      }
+
+      if (isNewFlow) {
+        if (!cancelled) {
+          setFlowName("New Order Confirmation Flow");
+        }
+        return;
+      }
+
+      try {
+        const remote = await api.flows.get(flowIdParam);
+        if (cancelled || !remote) return;
+        if (remote.name) setFlowName(String(remote.name));
+        if (remote.description || remote.greetingText) {
+          setFlowDescription(String(remote.description || remote.greetingText));
+        }
+        if (Array.isArray(remote.menus) && remote.menus.length > 0) {
+          setMenus(remote.menus);
+          setActiveMenuId(remote.menus[0].id);
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          showToast(err?.message || `Failed to load Flow #${flowIdParam}`, "error");
+        }
+      }
+    };
+    loadFlow();
+    return () => {
+      cancelled = true;
+    };
+  }, [flowIdParam, isNewFlow, draftStorageKey, showToast]);
+
+  // Close modals on Escape
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -791,17 +890,10 @@ export default function FlowBuilderPage() {
         setEditMenuModalOpen(false);
       }
     };
-    const handleBlur = () => {
-      setAddMenuModalOpen(false);
-      setUploadModalOpen(false);
-      setEditMenuModalOpen(false);
-    };
 
     window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("blur", handleBlur);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("blur", handleBlur);
     };
   }, []);
 
@@ -1084,33 +1176,98 @@ export default function FlowBuilderPage() {
     return errors;
   };
 
-  const handleValidate = () => {
+  const handleSaveDraft = () => {
+    try {
+      if (typeof window !== "undefined") {
+        localStorage.setItem(
+          draftStorageKey,
+          JSON.stringify({
+            flowName,
+            flowDescription,
+            menus,
+            updatedAt: new Date().toISOString(),
+          })
+        );
+      }
+      showToast("Draft saved to browser storage", "success");
+    } catch {
+      showToast("Could not persist draft locally", "error");
+    }
+  };
+
+  const handleValidate = async () => {
     setIsValidating(true);
-    setTimeout(() => {
-      setIsValidating(false);
+    try {
       const errors = validateFlowData();
       if (errors.length > 0) {
         showToast(errors[0], "error");
-      } else {
-        showToast(
-          `Flow AST validated: ${menus.length} menus compiled with 0 errors.`,
-          "success"
-        );
+        return;
       }
-    }, 500);
+      if (!isNewFlow) {
+        const res = await api.flows.validate(flowIdParam);
+        if (res && res.valid === false && Array.isArray(res.errors) && res.errors.length > 0) {
+          const firstErr = res.errors[0] as any;
+          showToast(typeof firstErr === "string" ? firstErr : firstErr?.message || "Flow validation failed", "error");
+          return;
+        }
+      }
+      showToast(
+        `Flow AST validated: ${menus.length} menus verified cleanly.`,
+        "success"
+      );
+    } catch (err: any) {
+      showToast(err?.message || "Server validation failed.", "error");
+    } finally {
+      setIsValidating(false);
+    }
   };
 
-  const handlePublish = () => {
+  const handlePublish = async () => {
     const errors = validateFlowData();
     if (errors.length > 0) {
       showToast(errors[0], "error");
       return;
     }
-    showToast("Publishing flow to Dialyra Core Engine v2...", "info");
-    setTimeout(() => {
-      showToast("Flow published and active for inbound calls.", "success");
+    setIsPublishing(true);
+    try {
+      const start = menus.find((m) => m.isStartMenu) || menus[0];
+      const confirmAction = start?.dtmfActions?.find((a) =>
+        a.businessAction.toLowerCase().includes("confirm")
+      );
+      const cancelAction = start?.dtmfActions?.find((a) =>
+        a.businessAction.toLowerCase().includes("cancel")
+      );
+
+      const flowPayload = {
+        name: flowName.trim() || "Order Confirmation Flow",
+        description: flowDescription.trim(),
+        confirm_key: confirmAction?.key || "1",
+        cancel_key: cancelAction?.key || "2",
+        menus,
+      };
+
+      let targetId = flowIdParam;
+      if (isNewFlow) {
+        const created = await api.flows.create(flowPayload);
+        targetId = String(created?.id ?? created?.flow_id ?? created?.data?.id ?? "");
+      } else {
+        await api.flows.update(flowIdParam, flowPayload);
+      }
+
+      if (targetId) {
+        await api.flows.publish(targetId, { menus });
+      }
+      if (typeof window !== "undefined") {
+        localStorage.removeItem(draftStorageKey);
+      }
+      await refreshWorkspace();
+      showToast("Flow published and active for calls.", "success");
       router.push("/flows");
-    }, 1000);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to publish flow.", "error");
+    } finally {
+      setIsPublishing(false);
+    }
   };
 
   return (
@@ -1142,7 +1299,7 @@ export default function FlowBuilderPage() {
 
         <div className="flex items-center gap-2.5">
           <button
-            onClick={() => showToast("Draft saved to browser storage", "info")}
+            onClick={handleSaveDraft}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white dark:bg-white/5 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-white/10 transition-all shadow-sm border border-gray-200 dark:border-white/10 font-bold text-xs active:scale-95 cursor-pointer"
             type="button"
           >
@@ -1151,8 +1308,8 @@ export default function FlowBuilderPage() {
           </button>
           <button
             onClick={handleValidate}
-            disabled={isValidating}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full btn-gradient-info text-white font-bold text-xs transition-all shadow-sm hover:shadow active:scale-95 cursor-pointer"
+            disabled={isValidating || isPublishing}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full btn-gradient-info text-white font-bold text-xs transition-all shadow-sm hover:shadow active:scale-95 cursor-pointer disabled:opacity-50"
             type="button"
           >
             <Icon name="check_circle" size={16} />
@@ -1160,11 +1317,12 @@ export default function FlowBuilderPage() {
           </button>
           <button
             onClick={handlePublish}
-            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full btn-gradient-primary text-white font-bold text-xs shadow-md hover:shadow-lg transition-all active:scale-95 cursor-pointer"
+            disabled={isPublishing}
+            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full btn-gradient-primary text-white font-bold text-xs shadow-md hover:shadow-lg transition-all active:scale-95 cursor-pointer disabled:opacity-50"
             type="button"
           >
             <Icon name="rocket_launch" size={16} />
-            <span>Publish Flow</span>
+            <span>{isPublishing ? "Publishing..." : "Publish Flow"}</span>
           </button>
         </div>
       </div>
@@ -1189,7 +1347,7 @@ export default function FlowBuilderPage() {
                 </div>
               </div>
               <span className="font-mono text-xs px-2.5 py-1 rounded-md bg-surface-container-low text-primary-container font-bold">
-                UUID: FLW-104
+                {isNewFlow ? "DRAFT FLOW" : `ID: FLW-${flowIdParam}`}
               </span>
             </div>
 
@@ -1775,11 +1933,14 @@ export default function FlowBuilderPage() {
                             onChange={(e) => handleUpdateDtmfAction(action.id, "nextStep", e.target.value)}
                             className="w-full px-3 py-2 pr-8 rounded-lg bg-surface-container-lowest text-primary font-bold text-xs border border-outline-variant/30 shadow-xs appearance-none cursor-pointer"
                           >
-                            {mockDepartments.map((dept) => (
-                              <option key={dept.id} value={`Transfer to ${dept.name} (${dept.code})`}>
-                                {dept.name} ({dept.code})
-                              </option>
-                            ))}
+                            {departments.map((dept) => {
+                              const code = dept.metadata?.queue_number || String(dept.id);
+                              return (
+                                <option key={dept.id} value={`Transfer to ${dept.name} (${code})`}>
+                                  {dept.name} ({code})
+                                </option>
+                              );
+                            })}
                           </select>
                         ) : (
                           <select
@@ -1822,8 +1983,23 @@ export default function FlowBuilderPage() {
             </div>
           </section>
 
-          {/* Section 07: Invalid Input */}
-          <section className="bg-surface-container-lowest rounded-2xl p-6 md:p-7 shadow-stitch-card border border-outline-variant/30 space-y-4">
+          {/* Advanced Options Toggle (Collapsed by default for fast 2-key setup) */}
+          <button
+            type="button"
+            onClick={() => setShowAdvancedSections((prev) => !prev)}
+            className="w-full flex items-center justify-between px-5 py-3.5 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 shadow-xs text-xs sm:text-sm font-bold text-on-surface hover:bg-surface-container-low transition cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Icon name="tune" size={18} className="text-[#9a55ff]" />
+              <span>Advanced Options (Invalid Input &amp; Timeout Handling)</span>
+            </span>
+            <Icon name={showAdvancedSections ? "expand_less" : "expand_more"} size={18} />
+          </button>
+
+          {showAdvancedSections && (
+            <>
+              {/* Section 07: Invalid Input */}
+              <section className="bg-surface-container-lowest rounded-2xl p-6 md:p-7 shadow-stitch-card border border-outline-variant/30 space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-surface-container">
               <div className="flex items-center gap-2.5">
                 <span className="w-8 h-8 rounded-lg bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 flex items-center justify-center font-bold">
@@ -1949,7 +2125,9 @@ export default function FlowBuilderPage() {
                 </div>
               }
             />
-          </section>
+              </section>
+            </>
+          )}
         </div>
 
         {/* ==============================================================
@@ -2598,25 +2776,48 @@ export default function FlowBuilderPage() {
                 </select>
               </div>
 
-              <div className="p-4 rounded-xl border-2 border-dashed border-outline-variant/40 bg-surface-container-low/40 flex flex-col items-center justify-center text-center gap-1.5">
+              <label className="p-4 rounded-xl border-2 border-dashed border-outline-variant/40 bg-surface-container-low/40 flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer hover:border-[#9a55ff]/60 transition-colors">
+                <input
+                  type="file"
+                  accept="audio/*,.wav,.mp3,.ogg,.m4a,.webm"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] || null;
+                    setNewAudioFile(file);
+                    if (file && !newAudioName.trim()) {
+                      setNewAudioName(file.name);
+                    }
+                  }}
+                />
                 <Icon name="upload_file" size={28} className="text-[#9a55ff]" />
-                <span className="font-bold text-xs text-on-surface">Choose or drop audio file</span>
-                <span className="text-[11px] text-on-surface-variant">Supports .wav, .mp3, .ogg (PCM 16-bit 8000Hz recommended)</span>
-              </div>
+                <span className="font-bold text-xs text-on-surface">
+                  {newAudioFile ? newAudioFile.name : "Choose or drop audio file"}
+                </span>
+                <span className="text-[11px] text-on-surface-variant">
+                  {newAudioFile
+                    ? `${Math.max(1, Math.round(newAudioFile.size / 1024))} KB selected`
+                    : "Supports .wav, .mp3, .ogg, .m4a, .webm"}
+                </span>
+              </label>
 
               <div className="pt-2 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setUploadModalOpen(false)}
-                  className="px-4 py-2 rounded-full border border-outline-variant/30 text-on-surface text-xs font-semibold hover:bg-surface-container transition cursor-pointer"
+                  disabled={uploadingAudio}
+                  onClick={() => {
+                    setUploadModalOpen(false);
+                    setNewAudioFile(null);
+                  }}
+                  className="px-4 py-2 rounded-full border border-outline-variant/30 text-on-surface text-xs font-semibold hover:bg-surface-container transition cursor-pointer disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="btn-gradient-primary text-white font-bold text-xs px-5 py-2 rounded-full shadow-md hover:shadow-lg transition active:scale-95 cursor-pointer"
+                  disabled={uploadingAudio || !newAudioFile}
+                  className="btn-gradient-primary text-white font-bold text-xs px-5 py-2 rounded-full shadow-md hover:shadow-lg transition active:scale-95 cursor-pointer disabled:opacity-50"
                 >
-                  Upload &amp; Select
+                  {uploadingAudio ? "Uploading..." : "Upload & Select"}
                 </button>
               </div>
             </form>

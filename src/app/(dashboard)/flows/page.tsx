@@ -3,6 +3,8 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useBusiness } from "@/context/BusinessContext";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { api } from "@/services/api";
 import {
   GitBranch,
   Plus,
@@ -14,6 +16,7 @@ import {
   RotateCcw,
   ArrowRight,
   Edit3,
+  Trash2,
 } from "lucide-react";
 
 interface DtmfNode {
@@ -38,138 +41,26 @@ interface FlowItem {
 }
 
 export default function FlowsPage() {
-  const { activeBusiness } = useBusiness();
+  const { businessFlows, defaultFlow, refreshWorkspace, showToast } = useBusiness();
 
-  const [flows] = useState<FlowItem[]>([
-    // Business 1: SongsharerBazar
-    {
-      id: "flow-1",
-      businessId: "biz-1",
-      name: "Order Confirmation Flow",
-      version: "1.4",
-      description: "Confirm cash on delivery orders, record cancel reasons, and transfer to human support.",
-      isDefault: true,
-      dialyraId: "104",
-      rule: "Standard Ingest Orders (All webhooks)",
-      greeting: "Press 1 to confirm your order, press 2 to cancel, press 3 for support.",
-      dtmfNodes: [
-        {
-          key: "1",
-          label: "Confirm Order",
-          action: "Order Confirmed — Complete",
-          icon: "check_circle",
-          color: "emerald",
-        },
-        {
-          key: "2",
-          label: "Cancel Order",
-          action: "Order Cancelled — Terminate",
-          icon: "cancel",
-          color: "rose",
-        },
-        {
-          key: "3",
-          label: "Support Transfer",
-          action: "Queue #4001 — Human Agent",
-          icon: "headset_mic",
-          color: "purple",
-        },
-        {
-          key: "Timeout",
-          label: "Repeat Menu",
-          action: "Replay greeting (max 2 retries)",
-          icon: "replay",
-          color: "amber",
-        },
-      ],
-    },
-    {
-      id: "flow-1b",
-      businessId: "biz-1",
-      name: "High Value Verification Flow",
-      version: "1.2",
-      description: "Dedicated flow for high-ticket orders with direct priority agent connection.",
-      isDefault: false,
-      dialyraId: "105",
-      rule: "Order Amount >= ৳ 3,000 BDT",
-      greeting: "Thank you for your high-value order. Press 1 to confirm, press 2 for personal desk agent.",
-      dtmfNodes: [
-        {
-          key: "1",
-          label: "VIP Confirm",
-          action: "Priority Confirmed — Complete",
-          icon: "verified",
-          color: "emerald",
-        },
-        {
-          key: "2",
-          label: "Senior Desk Rep",
-          action: "Transfer — Queue #4002",
-          icon: "headset_mic",
-          color: "purple",
-        },
-      ],
-    },
-    // Business 2: Uttara Super Shop
-    {
-      id: "flow-201",
-      businessId: "biz-2",
-      name: "Grocery Express Flow",
-      version: "2.1",
-      description: "Fast-dispatch confirmation for perishable produce and same-day grocery items.",
-      isDefault: true,
-      dialyraId: "201",
-      rule: "Standard Grocery Orders (All orders)",
-      greeting: "Your grocery delivery is ready. Press 1 to accept immediate dispatch.",
-      dtmfNodes: [
-        {
-          key: "1",
-          label: "Accept Dispatch",
-          action: "Order Dispatched — Complete",
-          icon: "check_circle",
-          color: "emerald",
-        },
-        {
-          key: "2",
-          label: "Modify Delivery Slot",
-          action: "Transfer — Grocery Desk #4003",
-          icon: "headset_mic",
-          color: "purple",
-        },
-      ],
-    },
-    {
-      id: "flow-202",
-      businessId: "biz-2",
-      name: "Bulk Wholesale Flow",
-      version: "1.0",
-      description: "Specialized flow for institutional and business-tier wholesale grocery buyers.",
-      isDefault: false,
-      dialyraId: "202",
-      rule: "Order Amount >= ৳ 5,000 BDT (Wholesale)",
-      greeting: "Wholesale Desk. Press 1 to verify terms, 2 for account manager.",
-      dtmfNodes: [
-        {
-          key: "1",
-          label: "Verify Terms",
-          action: "Terms Confirmed — Complete",
-          icon: "verified",
-          color: "emerald",
-        },
-        {
-          key: "2",
-          label: "Account Manager",
-          action: "Direct Ring — #4004",
-          icon: "headset_mic",
-          color: "purple",
-        },
-      ],
-    },
-  ]);
+  const [expandedFlowIds, setExpandedFlowIds] = useState<Record<string, boolean>>({});
+  const [flowToDelete, setFlowToDelete] = useState<FlowItem | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
-  const [expandedFlowIds, setExpandedFlowIds] = useState<Record<string, boolean>>({
-    "flow-1": false,
-  });
+  const handleConfirmDeleteFlow = async () => {
+    if (!flowToDelete) return;
+    setIsDeleting(true);
+    try {
+      await api.flows.delete(flowToDelete.id);
+      showToast(`Deleted flow "${flowToDelete.name}" from Main Engine`, "success");
+      setFlowToDelete(null);
+      await refreshWorkspace();
+    } catch (err: any) {
+      showToast(err?.message || "Failed to delete flow.", "error");
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
   const toggleExpand = (flowId: string) => {
     setExpandedFlowIds((prev) => ({
@@ -191,7 +82,24 @@ export default function FlowsPage() {
     };
   }, []);
 
-  const currentFlows = flows.filter((f) => f.businessId === activeBusiness.id);
+  const currentFlows: FlowItem[] = businessFlows.map((f) => ({
+    id: String(f.id),
+    businessId: String(f.businessId || ""),
+    name: f.name,
+    version: "1.0",
+    description: f.greetingText || "IVR order confirmation flow",
+    isDefault: f.isDefault || defaultFlow?.id === f.id,
+    dialyraId: String(f.flowNumber || f.id),
+    rule: f.isDefault || defaultFlow?.id === f.id ? "Default Store Flow" : "Product-Mapped Flow",
+    greeting: f.greetingText || "Press 1 to confirm, 2 to cancel.",
+    dtmfNodes: (f.dtmfMappings || []).map((m) => ({
+      key: m.key,
+      label: m.label || m.action,
+      action: m.targetName || m.action,
+      icon: m.action === "CONFIRM" ? "check_circle" : m.action === "CANCEL" ? "cancel" : "headset_mic",
+      color: m.action === "CONFIRM" ? "emerald" : m.action === "CANCEL" ? "rose" : "purple",
+    })),
+  }));
 
   const getNodeColorClass = (color: DtmfNode["color"]) => {
     switch (color) {
@@ -271,8 +179,25 @@ export default function FlowsPage() {
             <tbody className="divide-y divide-outline-variant/15 text-sm text-on-surface">
               {currentFlows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-on-surface-variant text-sm font-medium">
-                    No call flows found for this business.
+                  <td colSpan={6} className="py-14 text-center">
+                    <div className="flex flex-col items-center justify-center gap-3">
+                      <div className="w-12 h-12 rounded-2xl bg-purple-500/10 text-[#9a55ff] flex items-center justify-center">
+                        <GitBranch size={24} />
+                      </div>
+                      <div>
+                        <p className="font-bold text-sm text-on-surface">No Call Flows Yet</p>
+                        <p className="text-xs text-on-surface-variant mt-0.5">
+                          Create your first IVR flow in the Main Engine to start routing calls.
+                        </p>
+                      </div>
+                      <Link
+                        href="/flows/builder/new"
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-full btn-gradient-primary text-white text-xs font-bold shadow-md hover:shadow-lg transition-all active:scale-95"
+                      >
+                        <Plus size={15} />
+                        <span>Create Flow</span>
+                      </Link>
+                    </div>
                   </td>
                 </tr>
               ) : (
@@ -340,13 +265,31 @@ export default function FlowsPage() {
                         </td>
 
                         <td className="px-5 py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
-                          <Link
-                            href={`/flows/builder/${flow.id}`}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full btn-gradient-primary text-white text-xs font-bold shadow-2xs hover:shadow transition-all active:scale-95 cursor-pointer"
-                          >
-                            <Edit3 size={12} />
-                            <span>Edit</span>
-                          </Link>
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <Link
+                              href={`/flows/builder/${flow.id}`}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full btn-gradient-primary text-white text-xs font-bold shadow-2xs hover:shadow transition-all active:scale-95 cursor-pointer"
+                            >
+                              <Edit3 size={12} />
+                              <span>Edit</span>
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (flow.isDefault) {
+                                  showToast("Cannot delete the active default flow. Change default flow in Settings first.", "warning");
+                                  return;
+                                }
+                                setFlowToDelete(flow);
+                              }}
+                              disabled={flow.isDefault}
+                              title={flow.isDefault ? "Default flow cannot be deleted" : "Delete flow"}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 text-xs font-bold transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                              <Trash2 size={12} />
+                              <span>Delete</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
 
@@ -424,6 +367,17 @@ export default function FlowsPage() {
           </table>
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={!!flowToDelete}
+        onClose={() => !isDeleting && setFlowToDelete(null)}
+        onConfirm={handleConfirmDeleteFlow}
+        title="Delete IVR Flow"
+        description={`Are you sure you want to permanently delete "${flowToDelete?.name}" (Flow #${flowToDelete?.dialyraId}) from Main Engine? This action cannot be undone.`}
+        confirmText={isDeleting ? "Deleting..." : "Delete Flow"}
+        variant="danger"
+        icon="delete"
+      />
     </div>
   );
 }

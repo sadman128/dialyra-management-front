@@ -3,8 +3,8 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useBusiness } from "@/context/BusinessContext";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
-import { mockDncList, COUNTRY_CODES } from "@/mock/mockData";
-import { api } from "@/services/api";
+import { COUNTRY_CODES } from "@/lib/constants";
+import { api, API_BASE_URL, CallRecord, CallStatsResponse } from "@/services/api";
 import {
   Settings,
   User,
@@ -19,7 +19,6 @@ import {
   PhoneCall,
   RefreshCw,
   Play,
-  PhoneIncoming,
   Webhook,
   Activity,
   Wallet,
@@ -32,7 +31,6 @@ type SettingsTab =
   | "profile"
   | "telephony"
   | "hours"
-  | "inbound"
   | "dnc"
   | "developer-webhooks"
   | "test-tools"
@@ -136,6 +134,10 @@ const INITIAL_SCHEDULES: CallingSchedule[] = [
 
 export default function SettingsPage() {
   const {
+    currentUser,
+    accountBalance,
+    allCalls,
+    callsTotal,
     activeBusiness,
     showToast,
     businessFlows,
@@ -151,7 +153,6 @@ export default function SettingsPage() {
       "profile",
       "telephony",
       "hours",
-      "inbound",
       "dnc",
       "developer-webhooks",
       "test-tools",
@@ -166,13 +167,13 @@ export default function SettingsPage() {
   const [isSaving, setIsSaving] = useState(false);
 
   const [profileForm, setProfileForm] = useState({
-    businessName: activeBusiness?.name || "Songsharer Bazar",
-    ownerName: "Sadman Kabir",
-    email: "admin@songsharerbazar.com",
-    phone: "+8801711223344",
-    timezone: "Asia/Dhaka (GMT+6)",
-    allowGlobalSipFallback: activeBusiness?.allowGlobalSipFallback ?? true,
-    sipLoginPrefix: activeBusiness?.sipLoginPrefix || "0001",
+    businessName: activeBusiness?.name || "",
+    ownerName: "",
+    email: "",
+    phone: "",
+    timezone: "Asia/Dhaka",
+    allowGlobalSipFallback: activeBusiness?.allowGlobalSipFallback ?? false,
+    sipLoginPrefix: activeBusiness?.sipLoginPrefix || "",
   });
 
   const [currentPassword, setCurrentPassword] = useState("");
@@ -185,37 +186,31 @@ export default function SettingsPage() {
   const [dncToRemove, setDncToRemove] = useState<{ id: string; phone: string } | null>(null);
 
   React.useEffect(() => {
-    const handleBlur = () => {
-      setOtpModalOpen(false);
-    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setOtpModalOpen(false);
       }
     };
-    window.addEventListener("blur", handleBlur);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.removeEventListener("blur", handleBlur);
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, []);
 
-  const [businessSchedulesMap, setBusinessSchedulesMap] = useState<Record<string, CallingSchedule[]>>({
-    "biz-1": INITIAL_SCHEDULES,
-    "biz-2": [
-      {
-        id: "sched-201",
-        name: "Grocery Daily",
-        days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-        startTime: "08:30",
-        endTime: "21:30",
-        enabled: true,
-      },
-    ],
-  });
+  // Sync currentUser into profile form on mount (before API responds)
+  useEffect(() => {
+    if (currentUser) {
+      setProfileForm(prev => ({
+        ...prev,
+        ownerName: currentUser.full_name || currentUser.name || prev.ownerName,
+        email: currentUser.email || prev.email,
+        businessName: activeBusiness?.name || prev.businessName,
+      }));
+    }
+  }, [currentUser, activeBusiness?.name]);
 
-  const [callingSchedules, setCallingSchedules] = useState<CallingSchedule[]>(INITIAL_SCHEDULES);
+  const [savedSchedules, setSavedSchedules] = useState<CallingSchedule[]>([]);
+  const [callingSchedules, setCallingSchedules] = useState<CallingSchedule[]>([]);
 
   const [callEnabled, setCallEnabled] = useState(activeBusiness.call_enabled ?? true);
   const [instantCall, setInstantCall] = useState(activeBusiness.instant_call ?? false);
@@ -228,7 +223,7 @@ export default function SettingsPage() {
     String(activeBusiness.default_flow_id || activeBusiness.activeFlowId || "flow-1")
   );
   const [callbackSecret, setCallbackSecret] = useState(
-    activeBusiness.callback_secret || "whsec_live_948f217e293041c7fa10982348"
+    activeBusiness.callback_secret || ""
   );
   const [regenerateSlugModalOpen, setRegenerateSlugModalOpen] = useState(false);
 
@@ -239,87 +234,242 @@ export default function SettingsPage() {
     activeBusiness.platform_version || "11.3.1"
   );
   const [businessCode, setBusinessCode] = useState<string>(
-    activeBusiness.business_code || "c9f82a1b"
+    activeBusiness.business_code || ""
   );
 
   const [billingTopUpModalOpen, setBillingTopUpModalOpen] = useState(false);
-  const [walletBalance, setWalletBalance] = useState(500.0);
+  const [walletBalance, setWalletBalance] = useState(accountBalance);
   const [refreshingBalance, setRefreshingBalance] = useState(false);
-  const [billingHistory] = useState([
-    {
-      id: "tx-1",
-      date: "Nov 25, 2026",
-      desc: "Admin Wallet Top-Up",
-      duration: "0",
-      rate: "-",
-      amount: "+500.00",
-      ending: "500.00",
-    },
-    {
-      id: "tx-2",
-      date: "Nov 22, 2026",
-      desc: "Call Usage",
-      duration: "1840",
-      rate: "৳ 0.50/min",
-      amount: "-128.40",
-      ending: "371.60",
-    },
-  ]);
+  const [showAllBilling, setShowAllBilling] = useState(false);
+  const [loadingAllBilling, setLoadingAllBilling] = useState(false);
+  const [expandedBillingCalls, setExpandedBillingCalls] = useState<CallRecord[] | null>(null);
+  const [billingStats, setBillingStats] = useState<CallStatsResponse | null>(null);
+
+  useEffect(() => {
+    setWalletBalance(accountBalance);
+  }, [accountBalance]);
+
+  useEffect(() => {
+    setShowAllBilling(false);
+    setExpandedBillingCalls(null);
+    setBillingStats(null);
+  }, [activeBusiness?.id]);
+
+  useEffect(() => {
+    if (activeTab !== "billing" || !activeBusiness?.id) return;
+    let cancelled = false;
+    api.calls
+      .stats()
+      .then((s) => {
+        if (!cancelled) setBillingStats(s);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, activeBusiness?.id]);
+
+  useEffect(() => {
+    if (!otpModalOpen || otpTimer <= 0) return;
+    const interval = setInterval(() => {
+      setOtpTimer((t) => (t > 0 ? t - 1 : 0));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [otpModalOpen, otpTimer]);
+
+  const billingSourceCalls = expandedBillingCalls ?? allCalls;
+
+  const billingSummary = useMemo(() => {
+    if (billingStats && billingStats.total_cost !== undefined) {
+      return {
+        costToday: Number(billingStats.today_cost || 0),
+        costMonth: Number(billingStats.month_cost || 0),
+        billedCalls: Number(billingStats.billed_calls || 0),
+        avgCost: Number(billingStats.avg_cost_per_call || 0),
+      };
+    }
+
+    const now = new Date();
+    const todayY = now.getFullYear();
+    const todayM = now.getMonth();
+    const todayD = now.getDate();
+
+    let costToday = 0;
+    let costMonth = 0;
+    let billedCalls = 0;
+    let totalCost = 0;
+
+    for (const c of billingSourceCalls) {
+      const amt = Number(c.costAmount || 0);
+      const dur = Number(c.durationSec || 0);
+      if (amt > 0 || dur > 0) {
+        billedCalls += 1;
+        totalCost += amt;
+      }
+      const ts = c.startedAt || c.createdAt;
+      if (!ts) continue;
+      const d = new Date(ts);
+      if (isNaN(d.getTime())) continue;
+      if (d.getFullYear() === todayY && d.getMonth() === todayM) {
+        costMonth += amt;
+        if (d.getDate() === todayD) {
+          costToday += amt;
+        }
+      }
+    }
+
+    return {
+      costToday,
+      costMonth,
+      billedCalls,
+      avgCost: billedCalls > 0 ? totalCost / billedCalls : 0,
+    };
+  }, [billingStats, billingSourceCalls]);
+
+  const billingHistory = useMemo(() => {
+    let running = walletBalance;
+    return billingSourceCalls
+      .filter((c) => Number(c.costAmount) > 0 || Number(c.durationSec) > 0)
+      .map((c) => {
+        const amt = Number(c.costAmount || 0);
+        const ending = running;
+        running = running + amt;
+        return {
+          id: String(c.id),
+          date: c.startedAt ? String(c.startedAt).split("T")[0] : (c.createdAt || "").split("T")[0] || "—",
+          desc: `Order #${c.externalOrderId || c.orderId} (${c.normalizedPhone || "Call"})`,
+          duration: String(c.durationSec || 0),
+          amount: `-${amt.toFixed(2)}`,
+          ending: ending.toFixed(2),
+        };
+      });
+  }, [billingSourceCalls, walletBalance]);
+
+  const handleToggleShowAllBilling = async () => {
+    if (showAllBilling) {
+      setShowAllBilling(false);
+      return;
+    }
+    setLoadingAllBilling(true);
+    try {
+      const res = await api.calls.listAll();
+      setExpandedBillingCalls(res.data || []);
+      setShowAllBilling(true);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to load all billing usage rows.", "error");
+    } finally {
+      setLoadingAllBilling(false);
+    }
+  };
 
   const [testCallNumber, setTestCallNumber] = useState("+880 1720 128825");
-  const [testCallFlowId, setTestCallFlowId] = useState("flow-1");
+  const [testCallFlowId, setTestCallFlowId] = useState("");
   const [testCallCustomerName, setTestCallCustomerName] = useState("Rahim Uddin");
   const [testCallOrderTotal, setTestCallOrderTotal] = useState("1,500 BDT");
   const [testCallRunning, setTestCallRunning] = useState(false);
   const [testCallLogs, setTestCallLogs] = useState<string[]>([]);
-  const [inboundEnabled, setInboundEnabled] = useState(true);
-  const [inboundFlowId, setInboundFlowId] = useState("flow-1");
-  const [inboundFallback, setInboundFallback] = useState("latest");
+
+  useEffect(() => {
+    if (businessFlows.length > 0 && !businessFlows.some((f) => f.id === testCallFlowId)) {
+      setTestCallFlowId(businessFlows[0].id);
+    }
+  }, [businessFlows, testCallFlowId]);
+
+  const [liveWebhookUrl, setLiveWebhookUrl] = useState<string>("");
 
   const computedWebhookUrl = useMemo(() => {
+    if (liveWebhookUrl) return liveWebhookUrl;
     if (platform === "woocommerce" && platformVersion) {
       const vSlug = platformVersion.replace(/\./g, "-");
-      return `https://manager.dialyra.com/api/v1/inbound/webhook/woocommerce-${vSlug}/${businessCode}`;
+      return `${API_BASE_URL}/api/v1/inbound/webhook/woocommerce-${vSlug}/${businessCode}`;
     }
-    return `https://manager.dialyra.com/api/v1/inbound/webhook/${platform}/${businessCode}`;
-  }, [platform, platformVersion, businessCode]);
+    return `${API_BASE_URL}/api/v1/inbound/webhook/${platform}/${businessCode}`;
+  }, [liveWebhookUrl, platform, platformVersion, businessCode]);
 
-  const [dncList, setDncList] = useState(mockDncList);
+  const [dncList, setDncList] = useState<Array<{ id: string; phone?: string; normalizedPhone: string; reason: string; addedAt: string }>>([]);
   const [newDncPhone, setNewDncPhone] = useState("");
   const [newDncReason, setNewDncReason] = useState("");
   const [outboundCallbackUrl, setOutboundCallbackUrl] = useState(
-    "https://store.songsharerbazar.com.bd/api/dialyra-callback"
+    activeBusiness.callback_url || ""
   );
 
   useEffect(() => {
-    const bizScheds = businessSchedulesMap[activeBusiness.id] || INITIAL_SCHEDULES;
-    setCallingSchedules(bizScheds);
-    setProfileForm({
-      businessName: activeBusiness?.name || "Songsharer Bazar",
-      ownerName: "Sadman Kabir",
-      email: activeBusiness?.email || "admin@songsharerbazar.com",
-      phone: "+8801711223344",
-      timezone: activeBusiness?.timezone || "Asia/Dhaka (GMT+6)",
-      allowGlobalSipFallback: activeBusiness?.allowGlobalSipFallback ?? true,
-      sipLoginPrefix: activeBusiness?.sipLoginPrefix || "0001",
-    });
-    setCallEnabled(activeBusiness.call_enabled ?? true);
-    setInstantCall(activeBusiness.instant_call ?? false);
-    setConcurrentCalls(activeBusiness.concurrent_calls ?? 3);
-    setAutoRetry(activeBusiness.auto_retry ?? true);
-    setMaxRetry(activeBusiness.max_retry ?? 3);
-    setRetryDelayMins(activeBusiness.retry_delay_mins ?? 15);
-    setCallDelayMins(activeBusiness.call_delay_mins ?? 0);
-    setDefaultFlowId(String(activeBusiness.default_flow_id || activeBusiness.activeFlowId || "flow-1"));
-    setOutboundCallbackUrl(
-      activeBusiness.callback_url || "https://store.songsharerbazar.com.bd/api/dialyra-callback"
-    );
-    setCallbackSecret(activeBusiness.callback_secret || "whsec_live_948f217e293041c7fa10982348");
-    setBusinessCode(activeBusiness.business_code || "c9f82a1b");
-    setPlatform(activeBusiness.platform || "woocommerce");
-    setPlatformVersion(activeBusiness.platform_version || "11.3.1");
-    setHasChanges(false);
-  }, [activeBusiness.id, activeBusiness, businessSchedulesMap]);
+    if (!activeBusiness?.id) return;
+    let cancelled = false;
+
+    api.settings.get().then((s) => {
+      if (cancelled || !s) return;
+      if (Array.isArray(s.calling_schedules) && s.calling_schedules.length > 0) {
+        const mappedSchedules: CallingSchedule[] = s.calling_schedules.map((sc) => ({
+          id: String(sc.id ?? `sched-${Math.random()}`),
+          name: sc.name || "Schedule",
+          days: sc.active_days || [],
+          startTime: (sc.start_time || "09:00").substring(0, 5),
+          endTime: (sc.end_time || "21:00").substring(0, 5),
+          enabled: sc.is_active !== false,
+        }));
+        setCallingSchedules(mappedSchedules);
+        setSavedSchedules(mappedSchedules);
+      } else if (s.calling_hours) {
+        const fallbackSchedule: CallingSchedule[] = [
+          {
+            id: "sched-1",
+            name: s.calling_hours.schedule_name || "Standard Calling Hours",
+            days: s.calling_hours.active_days || [],
+            startTime: (s.calling_hours.start_time || "09:00").substring(0, 5),
+            endTime: (s.calling_hours.end_time || "21:00").substring(0, 5),
+            enabled: s.calling_hours.is_active !== false,
+          },
+        ];
+        setCallingSchedules(fallbackSchedule);
+        setSavedSchedules(fallbackSchedule);
+      } else {
+        setCallingSchedules([]);
+        setSavedSchedules([]);
+      }
+      if (Array.isArray(s.dnc_list)) {
+        setDncList(
+          s.dnc_list.map((d) => ({
+            id: String(d.id),
+            phone: d.phone,
+            normalizedPhone: d.phone,
+            reason: d.reason || "Customer requested opt-out",
+            addedAt: d.added_at ? String(d.added_at).split("T")[0] : "",
+          }))
+        );
+      }
+      setPlatform(s.platform || "woocommerce");
+      setPlatformVersion(s.platform_version ?? null);
+      setBusinessCode(s.business_code || "");
+      setLiveWebhookUrl(s.webhook_url || "");
+      setCallEnabled(s.call_enabled ?? true);
+      setInstantCall(s.instant_call ?? false);
+      setConcurrentCalls(s.concurrent_calls ?? 1);
+      setAutoRetry(s.auto_retry ?? true);
+      setMaxRetry(s.max_retry ?? 2);
+      setRetryDelayMins(s.retry_delay_mins ?? 5);
+      setCallDelayMins(s.call_delay_mins ?? 0);
+      setDefaultFlowId(String(s.default_flow_id || "101"));
+      setOutboundCallbackUrl(s.callback_url || "");
+      setCallbackSecret(s.callback_secret || "");
+      setProfileForm((prev) => ({
+        ...prev,
+        businessName: s.business_name || activeBusiness?.name || prev.businessName,
+        ownerName: currentUser?.full_name || prev.ownerName,
+        email: currentUser?.email || activeBusiness?.email || prev.email,
+        phone: s.phone ?? activeBusiness?.phone ?? prev.phone,
+        timezone: (s.timezone || prev.timezone).replace(/\s*\(.*\)$/, ""),
+        allowGlobalSipFallback:
+          s.allow_global_sip_fallback ?? activeBusiness?.allowGlobalSipFallback ?? prev.allowGlobalSipFallback,
+        sipLoginPrefix:
+          s.sip_login_prefix ?? activeBusiness?.sipLoginPrefix ?? prev.sipLoginPrefix,
+      }));
+    }).catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeBusiness?.id, currentUser?.full_name, currentUser?.email, activeBusiness?.name, activeBusiness?.email]);
 
   const notifyIfOverlap = (nextSchedules: CallingSchedule[]) => {
     const check = validateAndFindConflicts(nextSchedules);
@@ -411,16 +561,15 @@ export default function SettingsPage() {
 
   const handleDiscard = () => {
     setProfileForm({
-      businessName: activeBusiness?.name || "Songsharer Bazar",
-      ownerName: "Sadman Kabir",
-      email: activeBusiness?.email || "admin@songsharerbazar.com",
-      phone: "+8801711223344",
-      timezone: activeBusiness?.timezone || "Asia/Dhaka (GMT+6)",
-      allowGlobalSipFallback: activeBusiness?.allowGlobalSipFallback ?? true,
-      sipLoginPrefix: activeBusiness?.sipLoginPrefix || "0001",
+      businessName: activeBusiness?.name || "",
+      ownerName: currentUser?.full_name || "",
+      email: currentUser?.email || activeBusiness?.email || "",
+      phone: activeBusiness?.phone || "",
+      timezone: (activeBusiness?.timezone || "Asia/Dhaka").replace(/\s*\(.*\)$/, ""),
+      allowGlobalSipFallback: activeBusiness?.allowGlobalSipFallback ?? false,
+      sipLoginPrefix: activeBusiness?.sipLoginPrefix || "",
     });
-    const bizScheds = businessSchedulesMap[activeBusiness.id] || INITIAL_SCHEDULES;
-    setCallingSchedules(bizScheds);
+    setCallingSchedules(savedSchedules);
     setCallEnabled(activeBusiness.call_enabled ?? true);
     setInstantCall(activeBusiness.instant_call ?? false);
     setConcurrentCalls(activeBusiness.concurrent_calls ?? 3);
@@ -429,15 +578,13 @@ export default function SettingsPage() {
     setRetryDelayMins(activeBusiness.retry_delay_mins ?? 15);
     setCallDelayMins(activeBusiness.call_delay_mins ?? 0);
     setDefaultFlowId(String(activeBusiness.default_flow_id || activeBusiness.activeFlowId || "flow-1"));
-    setOutboundCallbackUrl(
-      activeBusiness.callback_url || "https://store.songsharerbazar.com.bd/api/dialyra-callback"
-    );
-    setCallbackSecret(activeBusiness.callback_secret || "whsec_live_948f217e293041c7fa10982348");
+    setOutboundCallbackUrl(activeBusiness.callback_url || "");
+    setCallbackSecret(activeBusiness.callback_secret || "");
     setHasChanges(false);
     showToast("Changes discarded", "info");
   };
 
-  const handleSaveAll = () => {
+  const handleSaveAll = async () => {
     const scheduleCheck = validateAndFindConflicts(callingSchedules);
     if (!scheduleCheck.valid) {
       showToast(
@@ -448,30 +595,73 @@ export default function SettingsPage() {
     }
 
     setIsSaving(true);
-    setTimeout(() => {
-      setIsSaving(false);
-      setBusinessSchedulesMap((prev) => ({
-        ...prev,
-        [activeBusiness.id]: callingSchedules,
-      }));
-      updateBusinessSettings({
+    try {
+      await updateBusinessSettings({
+        business_name: profileForm.businessName.trim() || undefined,
+        platform,
+        platform_version: platform === "custom" ? null : platformVersion,
+        timezone: profileForm.timezone.replace(/\s*\(.*\)$/, ""),
+        phone: profileForm.phone.trim() || undefined,
+        allow_global_sip_fallback: profileForm.allowGlobalSipFallback,
+        sip_login_prefix: profileForm.sipLoginPrefix.trim(),
         call_enabled: callEnabled,
         instant_call: instantCall,
         concurrent_calls: concurrentCalls,
         auto_retry: autoRetry,
         max_retry: maxRetry,
         retry_delay_mins: retryDelayMins,
+        call_delay_mins: callDelayMins,
         default_flow_id: defaultFlowId,
-        callback_url: outboundCallbackUrl,
-        callback_secret: callbackSecret,
+        callback_url: outboundCallbackUrl || undefined,
+        callback_secret: callbackSecret || undefined,
       });
+
+      const schedRes = await api.settings.updateSchedules(
+        callingSchedules.map((s) => ({
+          id: s.id,
+          name: s.name,
+          start_time: s.startTime,
+          end_time: s.endTime,
+          active_days: s.days,
+          is_active: s.enabled,
+        }))
+      );
+      if (schedRes?.calling_schedules) {
+        const persistedSchedules: CallingSchedule[] = schedRes.calling_schedules.map((sc) => ({
+          id: String(sc.id ?? `sched-${Math.random()}`),
+          name: sc.name,
+          days: sc.active_days || [],
+          startTime: (sc.start_time || "09:00").substring(0, 5),
+          endTime: (sc.end_time || "21:00").substring(0, 5),
+          enabled: sc.is_active !== false,
+        }));
+        setCallingSchedules(persistedSchedules);
+        setSavedSchedules(persistedSchedules);
+      }
+
+      if (profileForm.ownerName.trim() || profileForm.email.trim()) {
+        await api.settings.updateProfile({
+          full_name: profileForm.ownerName.trim() || undefined,
+          email: profileForm.email.trim() || undefined,
+        });
+      }
+
+      setLiveWebhookUrl("");
       setHasChanges(false);
       showToast("Settings saved", "success");
-    }, 600);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to save settings", "error");
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleRequestPasswordChange = (e: React.FormEvent) => {
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [isAddingDnc, setIsAddingDnc] = useState(false);
+
+  const handleRequestPasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isChangingPassword) return;
     if (!currentPassword || !newPassword) {
       showToast("Enter current and new password.", "error");
       return;
@@ -480,9 +670,21 @@ export default function SettingsPage() {
       showToast("Passwords do not match.", "error");
       return;
     }
-    setOtpModalOpen(true);
-    setOtpTimer(30);
-    showToast("Verification code sent", "info");
+    setIsChangingPassword(true);
+    try {
+      await api.settings.changePassword({
+        current_password: currentPassword,
+        new_password: newPassword,
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      showToast("Password changed successfully", "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to change password", "error");
+    } finally {
+      setIsChangingPassword(false);
+    }
   };
 
   const handleVerifyOtp = (e: React.FormEvent) => {
@@ -512,30 +714,55 @@ export default function SettingsPage() {
     }
   };
 
-  const handleAddDnc = (e: React.FormEvent) => {
+  const handleAddDnc = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newDncPhone.trim()) return;
+    if (isAddingDnc || !newDncPhone.trim()) return;
 
-    const formatted = newDncPhone.startsWith("+")
-      ? newDncPhone
-      : `+880${newDncPhone.replace(/^0/, "")}`;
-
-    const newEntry = {
-      id: `dnc-${Date.now()}`,
-      normalizedPhone: formatted,
-      reason: newDncReason || "Opt-out",
-      addedAt: new Date().toISOString().split("T")[0],
-    };
-
-    setDncList([newEntry, ...dncList]);
-    setNewDncPhone("");
-    setNewDncReason("");
-    showToast(`Added ${formatted} to suppression list`, "success");
+    setIsAddingDnc(true);
+    try {
+      const res = await api.settings.addDnc(newDncPhone.trim(), newDncReason || "Opt-out");
+      if (Array.isArray(res?.dnc_list)) {
+        setDncList(
+          res.dnc_list.map((d) => ({
+            id: String(d.id),
+            phone: d.phone,
+            normalizedPhone: d.phone,
+            reason: d.reason || "Opt-out",
+            addedAt: d.added_at ? String(d.added_at).split("T")[0] : "",
+          }))
+        );
+      }
+      setNewDncPhone("");
+      setNewDncReason("");
+      const addedPhone = (res as { added?: { phone?: string } })?.added?.phone;
+      showToast(addedPhone ? `Added ${addedPhone} to suppression list` : "Number added to suppression list", "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to add DNC number", "error");
+    } finally {
+      setIsAddingDnc(false);
+    }
   };
 
-  const handleRemoveDnc = (id: string, phone: string) => {
-    setDncList(dncList.filter((item) => item.id !== id));
-    showToast(`Removed ${phone}`, "info");
+  const handleRemoveDnc = async (id: string, phone: string) => {
+    try {
+      const res = await api.settings.removeDnc(phone);
+      if (Array.isArray(res?.dnc_list)) {
+        setDncList(
+          res.dnc_list.map((d) => ({
+            id: String(d.id),
+            phone: d.phone,
+            normalizedPhone: d.phone,
+            reason: d.reason || "Opt-out",
+            addedAt: d.added_at ? String(d.added_at).split("T")[0] : "",
+          }))
+        );
+      } else {
+        setDncList(dncList.filter((item) => item.id !== id));
+      }
+      showToast(`Removed ${phone}`, "info");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to remove DNC number", "error");
+    }
   };
 
   return (
@@ -556,7 +783,6 @@ export default function SettingsPage() {
           { id: "profile", label: "Profile", icon: User },
           { id: "telephony", label: "Call settings", icon: PhoneCall },
           { id: "hours", label: "Schedule", icon: Clock },
-          { id: "inbound", label: "Inbound", icon: PhoneIncoming },
           { id: "dnc", label: "DNC", icon: Ban },
           { id: "developer-webhooks", label: "Event Webhooks", icon: Webhook },
           { id: "test-tools", label: "Test call", icon: Activity },
@@ -704,9 +930,9 @@ export default function SettingsPage() {
                     }}
                     className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] appearance-none pr-8 cursor-pointer"
                   >
-                    <option value="Asia/Dhaka (GMT+6)">Asia/Dhaka (GMT+6)</option>
-                    <option value="Asia/Kolkata (GMT+5:30)">Asia/Kolkata (GMT+5:30)</option>
-                    <option value="UTC (GMT+0)">UTC (GMT+0)</option>
+                    <option value="Asia/Dhaka">Asia/Dhaka (GMT+6)</option>
+                    <option value="Asia/Kolkata">Asia/Kolkata (GMT+5:30)</option>
+                    <option value="UTC">UTC (GMT+0)</option>
                   </select>
                   <ChevronDown
                     size={15}
@@ -715,40 +941,21 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-surface-container-low/80 border border-outline-variant/30 space-y-3">
-                <label className="flex items-center justify-between cursor-pointer select-none">
-                  <span className="text-xs font-semibold text-on-surface">
-                    Global SIP Fallback
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={profileForm.allowGlobalSipFallback}
-                    onChange={(e) => {
-                      setProfileForm({
-                        ...profileForm,
-                        allowGlobalSipFallback: e.target.checked,
-                      });
-                      setHasChanges(true);
-                    }}
-                    className="w-4 h-4 rounded text-[#9a55ff] cursor-pointer"
-                  />
+              <div>
+                <label className="block text-xs font-semibold text-on-surface mb-1">
+                  SIP Prefix
                 </label>
-                <div>
-                  <label className="block text-xs font-semibold text-on-surface mb-1">
-                    SIP Prefix
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={5}
-                    value={profileForm.sipLoginPrefix}
-                    onChange={(e) => {
-                      setProfileForm({ ...profileForm, sipLoginPrefix: e.target.value });
-                      setHasChanges(true);
-                    }}
-                    placeholder="0001"
-                    className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-mono text-xs font-bold text-on-surface focus:outline-none focus:border-[#9a55ff]"
-                  />
-                </div>
+                <input
+                  type="text"
+                  maxLength={5}
+                  value={profileForm.sipLoginPrefix}
+                  onChange={(e) => {
+                    setProfileForm({ ...profileForm, sipLoginPrefix: e.target.value });
+                    setHasChanges(true);
+                  }}
+                  placeholder="0001"
+                  className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-mono text-xs font-bold text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                />
               </div>
             </div>
           </div>
@@ -809,9 +1016,10 @@ export default function SettingsPage() {
 
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-full btn-gradient-primary text-white font-bold text-xs sm:text-sm shadow-md hover:shadow-lg transition-all active:scale-[0.99] cursor-pointer"
+                disabled={isChangingPassword}
+                className="w-full py-2.5 rounded-full btn-gradient-primary text-white font-bold text-xs sm:text-sm shadow-md hover:shadow-lg transition-all active:scale-[0.99] cursor-pointer disabled:opacity-50"
               >
-                Update Password
+                {isChangingPassword ? "Updating..." : "Update Password"}
               </button>
             </form>
           </div>
@@ -846,7 +1054,7 @@ export default function SettingsPage() {
                   <div>
                     <div className="font-semibold text-on-surface">Automated Calls</div>
                     <p className="text-xs text-on-surface-variant">
-                      Enable or pause outbound order confirmation calls
+                      Auto call customer when order arrives and schedule
                     </p>
                   </div>
                   <button
@@ -871,26 +1079,29 @@ export default function SettingsPage() {
 
                 <div className="flex items-center justify-between gap-4 p-3.5 rounded-xl bg-surface-container-low/70 border border-outline-variant/25">
                   <div>
-                    <div className="font-semibold text-on-surface">24/7 Calling Override</div>
+                    <div className="font-semibold text-on-surface">Global SIP Fallback</div>
                     <p className="text-xs text-on-surface-variant">
-                      Dial orders anytime regardless of schedule hours
+                      Fall back to the platform global SIP trunk if no store trunk is active
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      setInstantCall(!instantCall);
+                      setProfileForm({
+                        ...profileForm,
+                        allowGlobalSipFallback: !profileForm.allowGlobalSipFallback,
+                      });
                       setHasChanges(true);
                     }}
                     className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#9a55ff]/40 cursor-pointer ${
-                      instantCall ? "bg-[#9a55ff]" : "bg-slate-300 dark:bg-zinc-700"
+                      profileForm.allowGlobalSipFallback ? "bg-[#9a55ff]" : "bg-slate-300 dark:bg-zinc-700"
                     }`}
-                    aria-pressed={instantCall}
-                    aria-label="Toggle 24/7 calling"
+                    aria-pressed={profileForm.allowGlobalSipFallback}
+                    aria-label="Toggle global SIP fallback"
                   >
                     <span
                       className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                        instantCall ? "translate-x-5" : "translate-x-0"
+                        profileForm.allowGlobalSipFallback ? "translate-x-5" : "translate-x-0"
                       }`}
                     />
                   </button>
@@ -1119,6 +1330,33 @@ export default function SettingsPage() {
             </button>
           </div>
 
+          <div className="flex items-center justify-between gap-4 p-4 rounded-xl bg-surface-container-low/70 border border-outline-variant/25">
+            <div>
+              <div className="font-semibold text-sm text-on-surface">24/7 Calling Override</div>
+              <p className="text-xs text-on-surface-variant">
+                Dial orders anytime regardless of schedule hours
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setInstantCall(!instantCall);
+                setHasChanges(true);
+              }}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#9a55ff]/40 cursor-pointer ${
+                instantCall ? "bg-[#9a55ff]" : "bg-slate-300 dark:bg-zinc-700"
+              }`}
+              aria-pressed={instantCall}
+              aria-label="Toggle 24/7 calling"
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                  instantCall ? "translate-x-5" : "translate-x-0"
+                }`}
+              />
+            </button>
+          </div>
+
           <div className="space-y-4">
             {callingSchedules.map((schedule, idx) => (
               <div
@@ -1314,85 +1552,6 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {/* TAB: INBOUND CALLS */}
-      {activeTab === "inbound" && (
-        <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-5">
-          <div className="flex items-center justify-between border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
-            <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-gradient-primary" />
-              Inbound Calls
-            </h2>
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface">
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  inboundEnabled && inboundFlowId ? "bg-emerald-500" : "bg-amber-500"
-                }`}
-              />
-              <span>{inboundEnabled && inboundFlowId ? "Ready" : "No Flow"}</span>
-            </span>
-          </div>
-
-          <div className="divide-y divide-outline-variant/15 text-sm space-y-4">
-            <div className="flex items-center justify-between pt-2">
-              <span className="font-semibold text-on-surface">Accept Inbound Calls</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setInboundEnabled(!inboundEnabled);
-                  setHasChanges(true);
-                }}
-                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#9a55ff]/40 cursor-pointer ${
-                  inboundEnabled ? "bg-[#9a55ff]" : "bg-slate-300 dark:bg-zinc-700"
-                }`}
-                aria-pressed={inboundEnabled}
-              >
-                <span
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                    inboundEnabled ? "translate-x-5" : "translate-x-0"
-                  }`}
-                />
-              </button>
-            </div>
-
-            <div className="flex items-center justify-between pt-4 gap-4">
-              <span className="font-semibold text-on-surface">Inbound Flow</span>
-              <select
-                value={inboundFlowId}
-                disabled={!inboundEnabled}
-                onChange={(e) => {
-                  setInboundFlowId(e.target.value);
-                  setHasChanges(true);
-                }}
-                className="px-3.5 py-2 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] disabled:opacity-50"
-              >
-                {businessFlows.map((flow) => (
-                  <option key={flow.id} value={flow.id}>
-                    {flow.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex items-center justify-between pt-4 gap-4">
-              <span className="font-semibold text-on-surface">Fallback Action</span>
-              <select
-                value={inboundFallback}
-                disabled={!inboundEnabled}
-                onChange={(e) => {
-                  setInboundFallback(e.target.value);
-                  setHasChanges(true);
-                }}
-                className="px-3.5 py-2 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] disabled:opacity-50"
-              >
-                <option value="latest">Latest order</option>
-                <option value="agent">Support agent</option>
-                <option value="hangup">Hang up</option>
-              </select>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* TAB: DNC REGISTRY */}
       {activeTab === "dnc" && (
         <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-6">
@@ -1425,9 +1584,10 @@ export default function SettingsPage() {
             />
             <button
               type="submit"
-              className="btn-gradient-danger text-white font-bold text-xs sm:text-sm px-5 py-2 rounded-full shadow-md hover:shadow-lg transition-all active:scale-95 shrink-0 cursor-pointer"
+              disabled={isAddingDnc}
+              className="btn-gradient-danger text-white font-bold text-xs sm:text-sm px-5 py-2 rounded-full shadow-md hover:shadow-lg transition-all active:scale-95 shrink-0 cursor-pointer disabled:opacity-50"
             >
-              Add Number
+              {isAddingDnc ? "Adding..." : "Add Number"}
             </button>
           </form>
 
@@ -1600,38 +1760,157 @@ export default function SettingsPage() {
           </div>
 
           {/* Outbound Callback Card */}
-          <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-4">
+          <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-5">
             <div className="border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
               <h3 className="text-base font-bold text-on-surface">Outbound Callback</h3>
               <p className="text-xs text-on-surface-variant">
-                Endpoint where Dialyra sends completed call outcomes
+                HTTPS endpoint where Dialyra POSTs signed call outcomes after each attempt
               </p>
             </div>
 
-            <div>
-              <label className="text-on-surface text-xs font-semibold block mb-1.5">
-                Callback URL
-              </label>
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div>
+                <label className="text-on-surface text-xs font-semibold block mb-1.5">
+                  Callback URL
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="url"
+                    value={outboundCallbackUrl}
+                    onChange={(e) => {
+                      setOutboundCallbackUrl(e.target.value);
+                      setHasChanges(true);
+                    }}
+                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 font-mono text-xs sm:text-sm text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                    placeholder="https://yourstore.com/api/dialyra-callback"
+                  />
+                  <button
+                    onClick={() => handleCopy(outboundCallbackUrl, "Callback URL")}
+                    className="px-3.5 py-2.5 rounded-full border border-outline-variant/40 bg-surface-container-low hover:bg-surface-container text-on-surface text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                    type="button"
+                  >
+                    <Copy size={14} />
+                    <span>Copy</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-on-surface text-xs font-semibold block mb-1.5">
+                  Signing Secret (Optional — HMAC-SHA256)
+                </label>
                 <input
-                  type="url"
-                  value={outboundCallbackUrl}
+                  type="text"
+                  value={callbackSecret}
                   onChange={(e) => {
-                    setOutboundCallbackUrl(e.target.value);
+                    setCallbackSecret(e.target.value);
                     setHasChanges(true);
                   }}
-                  className="flex-1 px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 font-mono text-xs sm:text-sm text-on-surface focus:outline-none focus:border-[#9a55ff]"
-                  placeholder="https://yourstore.com/api/dialyra-callback"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 font-mono text-xs sm:text-sm text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                  placeholder="Used to sign X-Dialyra-Signature header"
                 />
-                <button
-                  onClick={() => handleCopy(outboundCallbackUrl, "Callback URL")}
-                  className="px-4 py-2.5 rounded-full border border-outline-variant/40 bg-surface-container-low hover:bg-surface-container text-on-surface text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                  type="button"
-                >
-                  <Copy size={14} />
-                  <span>Copy</span>
-                </button>
               </div>
+            </div>
+
+            {/* Developer Integration Specification */}
+            <div className="p-4 rounded-xl bg-surface-container-low/60 border border-outline-variant/25 space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-on-surface">Developer Callback Specification</span>
+                <span className="font-mono text-[11px] px-2.5 py-0.5 rounded-full bg-purple-500/10 text-[#9a55ff] font-semibold">
+                  POST · JSON · 5s Timeout
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="font-semibold text-on-surface-variant">HTTP Headers Sent by Dialyra</div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono text-[11px]">
+                  <div className="p-2 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/25">
+                    <span className="text-on-surface-variant block">Content-Type</span>
+                    <span className="text-on-surface font-semibold">application/json</span>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/25">
+                    <span className="text-on-surface-variant block">User-Agent</span>
+                    <span className="text-on-surface font-semibold">Dialyra-Voice-Engine/1.0</span>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/25">
+                    <span className="text-on-surface-variant block">X-Dialyra-Signature</span>
+                    <span className="text-on-surface font-semibold">sha256=&lt;hmac_hex&gt;</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-on-surface-variant">JSON Payload Schema Example</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopy(
+                        JSON.stringify(
+                          {
+                            event: "dialyra.call_completed",
+                            order_id: "1045",
+                            customer_phone: "+8801711223344",
+                            customer_response: "confirmed",
+                            call_status: "confirmed",
+                            dtmf_key: "1",
+                            duration_seconds: 32,
+                            billsec: 28,
+                            recording_url: null,
+                            timestamp: "2026-11-29T12:00:00.000Z",
+                          },
+                          null,
+                          2
+                        ),
+                        "Callback JSON Schema"
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container hover:bg-surface-container-high text-[#9a55ff] font-bold text-[11px] cursor-pointer"
+                  >
+                    <Copy size={12} />
+                    <span>Copy JSON</span>
+                  </button>
+                </div>
+                <pre className="p-3 rounded-xl bg-[#09090b] text-emerald-300 font-mono text-[11px] overflow-x-auto leading-relaxed border border-zinc-800">{`{
+  "event": "dialyra.call_completed",
+  "order_id": "1045",
+  "customer_phone": "+8801711223344",
+  "customer_response": "confirmed",
+  "call_status": "confirmed",
+  "dtmf_key": "1",
+  "duration_seconds": 32,
+  "billsec": 28,
+  "recording_url": null,
+  "timestamp": "2026-11-29T12:00:00.000Z"
+}`}</pre>
+              </div>
+
+              <div className="overflow-x-auto border border-outline-variant/20 rounded-xl bg-white dark:bg-[#18181b]">
+                <table className="w-full text-left border-collapse text-[11px]">
+                  <thead className="bg-surface-container-low/70 text-on-surface-variant border-b border-outline-variant/20">
+                    <tr>
+                      <th className="px-3 py-2 font-semibold">Field</th>
+                      <th className="px-3 py-2 font-semibold">Type</th>
+                      <th className="px-3 py-2 font-semibold">Values / Description</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-outline-variant/15 text-on-surface">
+                    <tr><td className="px-3 py-1.5 font-mono font-bold">event</td><td className="px-3 py-1.5 font-mono">string</td><td className="px-3 py-1.5">Always <code>"dialyra.call_completed"</code></td></tr>
+                    <tr><td className="px-3 py-1.5 font-mono font-bold">order_id</td><td className="px-3 py-1.5 font-mono">string</td><td className="px-3 py-1.5">Your storefront <code>external_order_id</code> (or internal ID fallback)</td></tr>
+                    <tr><td className="px-3 py-1.5 font-mono font-bold">customer_phone</td><td className="px-3 py-1.5 font-mono">string</td><td className="px-3 py-1.5">E.164 normalized phone number</td></tr>
+                    <tr><td className="px-3 py-1.5 font-mono font-bold">customer_response</td><td className="px-3 py-1.5 font-mono">string</td><td className="px-3 py-1.5"><code>confirmed</code> | <code>cancelled</code> | <code>transferred</code> | <code>no_answer</code> | <code>busy</code> | <code>failed</code> | <code>none</code></td></tr>
+                    <tr><td className="px-3 py-1.5 font-mono font-bold">call_status</td><td className="px-3 py-1.5 font-mono">string</td><td className="px-3 py-1.5"><code>confirmed</code> | <code>cancelled</code> | <code>transferred</code> | <code>retry_scheduled</code> | <code>failed</code></td></tr>
+                    <tr><td className="px-3 py-1.5 font-mono font-bold">dtmf_key</td><td className="px-3 py-1.5 font-mono">string | null</td><td className="px-3 py-1.5">Keypad digit pressed by customer (e.g. <code>"1"</code>, <code>"2"</code>), or <code>null</code></td></tr>
+                    <tr><td className="px-3 py-1.5 font-mono font-bold">duration_seconds / billsec</td><td className="px-3 py-1.5 font-mono">number</td><td className="px-3 py-1.5">Total call duration and answered billable seconds</td></tr>
+                    <tr><td className="px-3 py-1.5 font-mono font-bold">timestamp</td><td className="px-3 py-1.5 font-mono">ISO-8601</td><td className="px-3 py-1.5">UTC timestamp when outcome was dispatched; respond with HTTP <code>2xx</code> within 5s</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p className="text-[11px] text-on-surface-variant">
+                Verify authenticity by computing <code>HMAC-SHA256(rawRequestBody, signingSecret)</code> and comparing with{" "}
+                <code>X-Dialyra-Signature</code> (prefixed with <code>sha256=</code>) using constant-time comparison.
+              </p>
             </div>
           </div>
         </div>
@@ -1713,24 +1992,29 @@ export default function SettingsPage() {
                   `[${new Date().toLocaleTimeString()}] Flow: ${
                     businessFlows.find((f) => f.id === testCallFlowId)?.name || testCallFlowId
                   }`,
-                  `[${new Date().toLocaleTimeString()}] Ringing`,
                 ]);
-                showToast("Test call queued", "info");
-                await api.testTools
-                  .originate({
-                    phone: testCallNumber,
+                try {
+                  const res = await api.testTools.originate({
+                    phone: testCallNumber.replace(/\s+/g, ""),
                     flow_id: testCallFlowId,
                     customer_name: testCallCustomerName,
                     order_total: testCallOrderTotal,
-                  })
-                  .catch(() => {});
-                setTimeout(() => {
+                  });
                   setTestCallLogs((prev) => [
                     ...prev,
-                    `[${new Date().toLocaleTimeString()}] Completed (200 OK)`,
+                    `[${new Date().toLocaleTimeString()}] Engine Response: ${JSON.stringify(res)}`,
                   ]);
+                  showToast("Test call originated", "success");
+                } catch (err: any) {
+                  const msg = err?.message || "Test call failed";
+                  setTestCallLogs((prev) => [
+                    ...prev,
+                    `[${new Date().toLocaleTimeString()}] ERROR: ${msg}`,
+                  ]);
+                  showToast(msg, "error");
+                } finally {
                   setTestCallRunning(false);
-                }, 1200);
+                }
               }}
               className="btn-gradient-primary text-white text-xs sm:text-sm font-bold px-5 py-2 rounded-full inline-flex items-center gap-2 shadow-md hover:shadow-lg transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
             >
@@ -1779,59 +2063,106 @@ export default function SettingsPage() {
             </button>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-2xl bg-surface-container-low border border-outline-variant/25">
-            <div>
-              <span className="text-xs font-semibold text-on-surface-variant">
-                Wallet Balance
-              </span>
-              <div className="text-3xl font-black text-on-surface tabular-nums mt-1">
+          {/* Compact Summary Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-xl bg-surface-container-low border border-outline-variant/25 flex flex-col justify-between gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-on-surface-variant">Wallet Balance</span>
+                <button
+                  type="button"
+                  onClick={() => setBillingTopUpModalOpen(true)}
+                  className="px-2.5 py-1 rounded-full btn-gradient-warning text-gray-950 font-extrabold text-[11px] shadow-2xs hover:shadow transition-all active:scale-95 cursor-pointer"
+                >
+                  Top Up
+                </button>
+              </div>
+              <div className="text-xl font-black text-on-surface tabular-nums">
                 ৳ {walletBalance.toFixed(2)}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setBillingTopUpModalOpen(true)}
-              className="px-5 py-2.5 rounded-full btn-gradient-warning text-gray-950 font-extrabold text-xs sm:text-sm shadow-sm hover:shadow transition-all active:scale-95 cursor-pointer"
-            >
-              Top Up Balance
-            </button>
+
+            <div className="p-3.5 rounded-xl bg-surface-container-low border border-outline-variant/25 flex flex-col justify-between gap-2">
+              <span className="text-[11px] font-semibold text-on-surface-variant">Cost Today</span>
+              <div className="text-xl font-black text-on-surface tabular-nums">
+                ৳ {billingSummary.costToday.toFixed(2)}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-surface-container-low border border-outline-variant/25 flex flex-col justify-between gap-2">
+              <span className="text-[11px] font-semibold text-on-surface-variant">This Month</span>
+              <div className="text-xl font-black text-on-surface tabular-nums">
+                ৳ {billingSummary.costMonth.toFixed(2)}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-surface-container-low border border-outline-variant/25 flex flex-col justify-between gap-2">
+              <span className="text-[11px] font-semibold text-on-surface-variant">Avg / Call ({billingSummary.billedCalls})</span>
+              <div className="text-xl font-black text-on-surface tabular-nums">
+                ৳ {billingSummary.avgCost.toFixed(2)}
+              </div>
+            </div>
           </div>
 
           <div className="space-y-3">
-            <h3 className="text-sm font-bold text-on-surface">
-              Usage History
-            </h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-on-surface">
+                Recent Usage
+              </h3>
+              {(Number(billingStats?.billed_calls ?? callsTotal) > 5 || billingHistory.length > 5 || showAllBilling) && (
+                <button
+                  type="button"
+                  disabled={loadingAllBilling}
+                  onClick={handleToggleShowAllBilling}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#9a55ff] hover:underline cursor-pointer disabled:opacity-60"
+                >
+                  {loadingAllBilling && <RefreshCw size={12} className="animate-spin" />}
+                  <span>
+                    {loadingAllBilling
+                      ? "Loading..."
+                      : showAllBilling
+                      ? "Show Less"
+                      : "Show All"}
+                  </span>
+                </button>
+              )}
+            </div>
             <div className="overflow-x-auto border border-outline-variant/20 rounded-xl">
               <table className="w-full text-left border-collapse text-xs sm:text-sm">
                 <thead className="bg-surface-container-low/70 text-on-surface-variant border-b border-outline-variant/20">
                   <tr>
-                    <th className="px-4 py-3 font-semibold">Date</th>
-                    <th className="px-4 py-3 font-semibold">Description</th>
-                    <th className="px-4 py-3 font-semibold">Duration</th>
-                    <th className="px-4 py-3 font-semibold">Rate</th>
-                    <th className="px-4 py-3 font-semibold">Amount</th>
-                    <th className="px-4 py-3 font-semibold">Balance</th>
+                    <th className="px-4 py-2.5 font-semibold">Date</th>
+                    <th className="px-4 py-2.5 font-semibold">Call</th>
+                    <th className="px-4 py-2.5 font-semibold">Duration</th>
+                    <th className="px-4 py-2.5 font-semibold">Cost</th>
+                    <th className="px-4 py-2.5 font-semibold">Balance</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-outline-variant/15 text-on-surface">
-                  {billingHistory.map((row) => (
-                    <tr key={row.id} className="hover:bg-purple-500/[0.03]">
-                      <td className="px-4 py-3 font-mono text-xs text-on-surface-variant">
-                        {row.date}
+                  {billingHistory.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-6 text-center text-xs text-on-surface-variant">
+                        No billed call usage recorded yet.
                       </td>
-                      <td className="px-4 py-3 font-semibold text-on-surface">{row.desc}</td>
-                      <td className="px-4 py-3 font-mono text-xs">{row.duration}s</td>
-                      <td className="px-4 py-3 font-mono text-xs">{row.rate}</td>
-                      <td
-                        className={`px-4 py-3 font-mono font-bold ${
-                          row.amount.startsWith("+") ? "text-emerald-500" : "text-on-surface"
-                        }`}
-                      >
-                        ৳ {row.amount}
-                      </td>
-                      <td className="px-4 py-3 font-mono font-semibold">৳ {row.ending}</td>
                     </tr>
-                  ))}
+                  ) : (
+                    (showAllBilling ? billingHistory : billingHistory.slice(0, 5)).map((row) => (
+                      <tr key={row.id} className="hover:bg-purple-500/[0.03]">
+                        <td className="px-4 py-2.5 font-mono text-xs text-on-surface-variant">
+                          {row.date}
+                        </td>
+                        <td className="px-4 py-2.5 font-semibold text-on-surface">{row.desc}</td>
+                        <td className="px-4 py-2.5 font-mono text-xs">{row.duration}s</td>
+                        <td
+                          className={`px-4 py-2.5 font-mono font-bold ${
+                            row.amount.startsWith("+") ? "text-emerald-500" : "text-on-surface"
+                          }`}
+                        >
+                          ৳ {row.amount}
+                        </td>
+                        <td className="px-4 py-2.5 font-mono font-semibold">৳ {row.ending}</td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -1841,14 +2172,14 @@ export default function SettingsPage() {
 
       {/* Floating Save Action Bar */}
       {hasChanges && (
-        <div className="fixed bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-3 sm:px-6 py-2 sm:py-3 rounded-full shadow-2xl flex items-center gap-2 sm:gap-4 border border-white/20 animate-in fade-in slide-in-from-bottom-3 duration-200 max-w-[94vw]">
+        <div className="fixed bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 z-50 bg-white dark:bg-[#121215] text-on-surface dark:text-zinc-100 px-3.5 sm:px-6 py-2.5 sm:py-3 rounded-full shadow-2xl shadow-purple-500/15 dark:shadow-black/60 flex items-center gap-2 sm:gap-4 border border-outline-variant/40 dark:border-zinc-800 animate-in fade-in slide-in-from-bottom-3 duration-200 max-w-[94vw]">
           <span className="text-[11px] sm:text-sm font-semibold whitespace-nowrap">
             Unsaved changes
           </span>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               onClick={handleDiscard}
-              className="px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-full text-[11px] sm:text-xs font-semibold hover:bg-white/10 transition cursor-pointer"
+              className="px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-full text-[11px] sm:text-xs font-semibold text-on-surface-variant hover:text-on-surface hover:bg-surface-container dark:hover:bg-zinc-800 transition cursor-pointer"
               type="button"
             >
               Discard
@@ -1961,10 +2292,13 @@ export default function SettingsPage() {
       <ConfirmModal
         isOpen={regenerateSlugModalOpen}
         onClose={() => setRegenerateSlugModalOpen(false)}
-        onConfirm={() => {
+        onConfirm={async () => {
           setRegenerateSlugModalOpen(false);
-          const nextCode = regenerateWebhookCode();
-          if (nextCode) setBusinessCode(nextCode);
+          const nextCode = await regenerateWebhookCode();
+          if (nextCode) {
+            setBusinessCode(nextCode);
+            setLiveWebhookUrl("");
+          }
         }}
         title="Regenerate Business Code"
         description="Existing webhook URLs using the old code will stop working."

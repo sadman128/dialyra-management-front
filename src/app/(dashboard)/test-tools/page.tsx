@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useBusiness } from "@/context/BusinessContext";
+import { api } from "@/services/api";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import {
   Wrench,
@@ -19,9 +20,9 @@ import {
 } from "lucide-react";
 
 export default function TestToolsPage() {
-  const { accountBalance, showToast } = useBusiness();
+  const { accountBalance, activeBusiness, businessFlows, defaultFlow, showToast } = useBusiness();
   const [testPhone, setTestPhone] = useState("+880 1720 128825");
-  const [testFlow, setTestFlow] = useState("Order Confirmation Flow (v1.4)");
+  const [testFlowId, setTestFlowId] = useState("");
   const [testCustomerName, setTestCustomerName] = useState("Rahim Uddin");
   const [testOrderId, setTestOrderId] = useState("TEST-9901");
   const [testOrderTotal, setTestOrderTotal] = useState("1,500 BDT");
@@ -29,6 +30,42 @@ export default function TestToolsPage() {
   const [calling, setCalling] = useState(false);
   const [callConfirmOpen, setCallConfirmOpen] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [webhookUrl, setWebhookUrl] = useState("");
+  const [webhookStatusLabel, setWebhookStatusLabel] = useState("HTTP 200 OK");
+  const [webhookLatencyMs, setWebhookLatencyMs] = useState<number | null>(null);
+  const [trunkHealth, setTrunkHealth] = useState<{ status?: string; ok?: boolean } | null>(null);
+
+  useEffect(() => {
+    const fallbackId = defaultFlow?.id || businessFlows[0]?.id || "";
+    if (fallbackId && (!testFlowId || !businessFlows.some((f) => f.id === testFlowId))) {
+      setTestFlowId(fallbackId);
+    }
+  }, [businessFlows, defaultFlow?.id, testFlowId]);
+
+  useEffect(() => {
+    if (!activeBusiness?.id) return;
+    let cancelled = false;
+    api.settings
+      .get()
+      .then((s) => {
+        if (!cancelled && s?.webhook_url) {
+          setWebhookUrl(s.webhook_url);
+        }
+      })
+      .catch(() => {});
+    api.sipTrunks
+      .health()
+      .then((h) => {
+        if (!cancelled) setTrunkHealth(h);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeBusiness?.id]);
+
+  const selectedFlowObj = businessFlows.find((f) => f.id === testFlowId) || defaultFlow || businessFlows[0];
+  const testFlow = selectedFlowObj?.name || "Default Call Flow";
 
   const presetWooCommerce = JSON.stringify(
     {
@@ -62,61 +99,88 @@ export default function TestToolsPage() {
   const [webhookResponse, setWebhookResponse] = useState<string | null>(null);
   const [webhookLoading, setWebhookLoading] = useState(false);
 
-  const handleDialTest = () => {
+  const handleDialTest = async () => {
+    const cleanPhone = testPhone.replace(/\s+/g, "").trim();
+    const chosenFlowId = testFlowId || defaultFlow?.id || businessFlows[0]?.id || "";
+    if (!cleanPhone) {
+      showToast("Destination phone number is required", "error");
+      return;
+    }
+    if (!chosenFlowId) {
+      showToast("No call flow available for this business", "error");
+      return;
+    }
     setCalling(true);
     setCallProgress([
-      "POST /api/v3/runtime/calls/originate (Auth: X-Dialyra-Access-Token)",
-      `Payload: { phone: "${testPhone.replace(/\\s+/g, '')}", flow_id: 104, webhook_variables: { customer_name: "${testCustomerName}", order_id: "${testOrderId}", order_total: "${testOrderTotal}" } }`,
-      "Dialyra Engine: HTTP 200 OK | session_id: 170 | action_id: 102bae32-7661",
-      "PJSIP AMI Channel: PJSIP/dialyra_b1_t20_trizync_ep/sip:+8801720128825@202.40.176.2",
+      `POST /api/v1/test-tools/originate`,
+      `Payload: { phone: "${cleanPhone}", flow_id: "${chosenFlowId}", customer_name: "${testCustomerName}", order_total: "${testOrderTotal}" }`,
     ]);
-
-    setTimeout(() => {
-      setCallProgress((p) => [...p, "Phone ringing (SIP 180 Ringing)..."]);
-    }, 700);
-
-    setTimeout(() => {
+    try {
+      const res: any = await api.testTools.originate({
+        phone: cleanPhone,
+        flow_id: chosenFlowId,
+        customer_name: testCustomerName,
+        order_total: testOrderTotal,
+      });
       setCallProgress((p) => [
         ...p,
-        `Call answered (SIP 200 OK). Google Cloud TTS playing for ${testCustomerName}...`,
+        `Engine Response: ${JSON.stringify(res)}`,
+        `Test call dispatched successfully for ${testCustomerName} (${cleanPhone}).`,
       ]);
-    }, 1500);
-
-    setTimeout(() => {
-      setCallProgress((p) => [...p, "DTMF Keypad Detected: Key '1' pressed by customer."]);
-    }, 2400);
-
-    setTimeout(() => {
-      setCallProgress((p) => [
-        ...p,
-        `Order #${testOrderId} confirmed in Dialyra middleware. Call completed in 32s. Trunk released. Billed: ৳ 1.20 BDT.`,
-      ]);
+      showToast("Manual test call originated successfully!", "success");
+    } catch (err: any) {
+      const msg = err?.message || "Failed to originate test call";
+      setCallProgress((p) => [...p, `ERROR: ${msg}`]);
+      showToast(msg, "error");
+    } finally {
       setCalling(false);
-      showToast("Manual test call completed successfully via v3 engine!", "success");
-    }, 3200);
+    }
   };
 
-  const handleSendWebhook = () => {
+  const handleSendWebhook = async () => {
+    if (!webhookUrl) {
+      showToast("Webhook URL is still loading or not configured for this store.", "error");
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(webhookPayload);
+    } catch {
+      showToast("Invalid JSON in webhook payload.", "error");
+      return;
+    }
+
     setWebhookLoading(true);
-    setTimeout(() => {
+    const started = performance.now();
+    try {
+      const res = await fetch(webhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(parsed),
+      });
+      const elapsed = Math.round(performance.now() - started);
+      setWebhookLatencyMs(elapsed);
+      setWebhookStatusLabel(`HTTP ${res.status} ${res.statusText}`);
+      const text = await res.text();
+      try {
+        setWebhookResponse(JSON.stringify(JSON.parse(text), null, 2));
+      } catch {
+        setWebhookResponse(text);
+      }
+      if (res.ok) {
+        showToast(`Webhook ingested cleanly (HTTP ${res.status})`, "success");
+      } else {
+        showToast(`Webhook returned HTTP ${res.status}`, "warning");
+      }
+    } catch (err: any) {
+      const elapsed = Math.round(performance.now() - started);
+      setWebhookLatencyMs(elapsed);
+      setWebhookStatusLabel("Network Error");
+      setWebhookResponse(JSON.stringify({ success: false, error: err?.message || "Request failed" }, null, 2));
+      showToast(err?.message || "Webhook dispatch failed", "error");
+    } finally {
       setWebhookLoading(false);
-      setWebhookResponse(
-        JSON.stringify(
-          {
-            success: true,
-            status: "queued",
-            order_id: "999",
-            queue_position: 1,
-            ingestion_latency_ms: 38,
-            signature_verified: true,
-            trunk_assigned: "Trunk #20 (Asterisk Primary)",
-          },
-          null,
-          2
-        )
-      );
-      showToast("Simulated webhook ingested: HTTP 200 OK", "success");
-    }, 600);
+    }
   };
 
   const clearLogs = () => {
@@ -280,13 +344,19 @@ export default function TestToolsPage() {
                 </label>
                 <div className="relative">
                   <select
-                    value={testFlow}
-                    onChange={(e) => setTestFlow(e.target.value)}
+                    value={testFlowId}
+                    onChange={(e) => setTestFlowId(e.target.value)}
                     className="w-full py-2.5 px-3 rounded-xl bg-surface-container-low text-on-surface text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#9a55ff]/20 transition-all border border-outline-variant/30 font-semibold appearance-none pr-8 cursor-pointer"
                   >
-                    <option>Order Confirmation Flow (v1.4)</option>
-                    <option>VIP Verification Flow (v2.1)</option>
-                    <option>Grocery Express Flow (v2.1)</option>
+                    {businessFlows.length === 0 ? (
+                      <option value="">No flows configured</option>
+                    ) : (
+                      businessFlows.map((flow) => (
+                        <option key={flow.id} value={flow.id}>
+                          {flow.name}
+                        </option>
+                      ))
+                    )}
                   </select>
                   <ChevronDown size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none" />
                 </div>
@@ -294,14 +364,13 @@ export default function TestToolsPage() {
 
               <div className="flex flex-col gap-1.5">
                 <label className="text-xs sm:text-sm text-on-surface font-semibold">
-                  Voice Trunk
+                  Routing Gateway
                 </label>
-                <div className="relative">
-                  <select className="w-full py-2.5 px-3 rounded-xl bg-surface-container-low text-on-surface text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#9a55ff]/20 transition-all border border-outline-variant/30 font-semibold appearance-none pr-8 cursor-pointer">
-                    <option>Trunk #20 (Asterisk Primary)</option>
-                    <option>Trunk #21 (Backup Trunk)</option>
-                  </select>
-                  <ChevronDown size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none" />
+                <div className="w-full py-2.5 px-3 rounded-xl bg-surface-container-low text-on-surface text-xs sm:text-sm border border-outline-variant/30 font-semibold flex items-center justify-between">
+                  <span>{activeBusiness?.name || "Default Routing"}</span>
+                  <span className="text-[11px] font-mono text-emerald-500">
+                    {trunkHealth?.status || (trunkHealth?.ok ? "online" : "ready")}
+                  </span>
                 </div>
               </div>
             </div>
@@ -469,9 +538,13 @@ export default function TestToolsPage() {
               <div className="p-3.5 rounded-xl bg-[#09090b] text-emerald-300 font-mono text-xs space-y-1.5 border border-zinc-800 shadow-inner">
                 <div className="flex items-center justify-between pb-1 border-b border-white/10 text-gray-400">
                   <span className="text-xs font-semibold">
-                    Response (HTTP 200 OK):
+                    Response ({webhookStatusLabel}):
                   </span>
-                  <span className="text-[11px] text-emerald-400 font-bold font-mono">Latency: 38ms</span>
+                  {webhookLatencyMs !== null && (
+                    <span className="text-[11px] text-emerald-400 font-bold font-mono">
+                      Latency: {webhookLatencyMs}ms
+                    </span>
+                  )}
                 </div>
                 <pre className="overflow-x-auto text-xs leading-relaxed pt-1">
                   {webhookResponse}

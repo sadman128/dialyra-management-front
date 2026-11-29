@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useBusiness } from "@/context/BusinessContext";
 import { useTheme } from "@/context/ThemeContext";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { api, getAccessToken, clearAuthTokens, getInFlightGetCount, subscribeInFlightGets } from "@/services/api";
 import {
   LayoutDashboard,
   Building2,
@@ -28,6 +29,7 @@ import {
   LogOut,
   Package,
   Clock,
+  ShoppingBag,
 } from "lucide-react";
 
 const NAV_ITEMS = [
@@ -35,6 +37,7 @@ const NAV_ITEMS = [
   { name: "Businesses", href: "/businesses", icon: Building2 },
   { name: "Flows", href: "/flows", icon: GitBranch },
   { name: "Products", href: "/products", icon: Package },
+  { name: "Orders", href: "/orders", icon: ShoppingBag },
   { name: "Call queue", href: "/queue", icon: Clock },
   { name: "Call History", href: "/call-history", icon: History },
   { name: "Departments", href: "/departments", icon: Network },
@@ -50,40 +53,31 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const { businesses, activeBusiness, setActiveBusinessId, showToast } = useBusiness();
+  const router = useRouter();
+  const {
+    isLoading: workspaceLoading,
+    businesses,
+    activeBusiness,
+    setActiveBusinessId,
+    showToast,
+    currentUser,
+    refreshWorkspace,
+  } = useBusiness();
   const { theme, toggleTheme } = useTheme();
+  const [authChecked, setAuthChecked] = useState(false);
+  const [isNavigating, setIsNavigating] = useState(false);
+  const [navSettleReady, setNavSettleReady] = useState(false);
+  const [inFlightGets, setInFlightGets] = useState<number>(() => getInFlightGetCount());
+  const pendingHrefRef = useRef<string | null>(null);
   const [storeDropdownOpen, setStoreDropdownOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [systemOnline, setSystemOnline] = useState<boolean>(true);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
-  const [notifications, setNotifications] = useState([
-    {
-      id: "1",
-      title: "Node BD-02 Active",
-      desc: "Latency 18 ms.",
-      time: "10m ago",
-      type: "success",
-      read: false,
-    },
-    {
-      id: "2",
-      title: "Order #1046 Queued",
-      desc: "Retry scheduled in 15 mins.",
-      time: "25m ago",
-      type: "warning",
-      read: false,
-    },
-    {
-      id: "3",
-      title: "Webhook Delivered",
-      desc: "Order confirmation logged.",
-      time: "1h ago",
-      type: "info",
-      read: true,
-    },
-  ]);
+  const [notifications, setNotifications] = useState<
+    Array<{ id: string; title: string; desc: string; time: string; type: string; read: boolean }>
+  >([]);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
@@ -99,12 +93,84 @@ export default function DashboardLayout({
   }, [pathname]);
 
   useEffect(() => {
+    setInFlightGets(getInFlightGetCount());
+    return subscribeInFlightGets(setInFlightGets);
+  }, []);
+
+  useEffect(() => {
+    if (!isNavigating) {
+      setNavSettleReady(false);
+      return;
+    }
+
+    const safetyTimer = setTimeout(() => {
+      pendingHrefRef.current = null;
+      setIsNavigating(false);
+      setNavSettleReady(false);
+    }, 6000);
+
+    // Wait until Next.js has actually switched pathname to the clicked route
+    const target = pendingHrefRef.current;
+    if (target && pathname !== target && !pathname.startsWith(`${target}/`)) {
+      return () => clearTimeout(safetyTimer);
+    }
+
+    const settleTimer = setTimeout(() => {
+      setNavSettleReady(true);
+    }, 50);
+
+    return () => {
+      clearTimeout(settleTimer);
+      clearTimeout(safetyTimer);
+    };
+  }, [pathname, isNavigating]);
+
+  useEffect(() => {
+    if (isNavigating && navSettleReady && inFlightGets === 0 && !workspaceLoading) {
+      pendingHrefRef.current = null;
+      setIsNavigating(false);
+      setNavSettleReady(false);
+    }
+  }, [isNavigating, navSettleReady, inFlightGets, workspaceLoading]);
+
+  const handleNavClick = (href: string) => {
+    if (href !== pathname) {
+      pendingHrefRef.current = href;
+      setNavSettleReady(false);
+      setIsNavigating(true);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    const verifySession = async () => {
+      const token = getAccessToken();
+      if (!token) {
+        router.replace("/login");
+        return;
+      }
+      try {
+        await api.auth.me();
+        if (active) setAuthChecked(true);
+      } catch {
+        clearAuthTokens();
+        if (active) router.replace("/login");
+      }
+    };
+    verifySession();
+    return () => {
+      active = false;
+    };
+  }, [router]);
+
+  useEffect(() => {
     let active = true;
     const checkHealth = () => {
-      const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-      fetch(`${apiBase}/api/v1/sip-trunks/health/status`)
-        .then((r) => {
-          if (active) setSystemOnline(r.ok);
+      if (!getAccessToken()) return;
+      api.sipTrunks
+        .health()
+        .then(() => {
+          if (active) setSystemOnline(true);
         })
         .catch(() => {
           if (active) setSystemOnline(false);
@@ -162,13 +228,33 @@ export default function DashboardLayout({
     return () => document.removeEventListener("pointermove", handlePointerMove);
   }, []);
 
-  const handleSync = () => {
+  const handleSync = async () => {
     setSyncing(true);
-    setTimeout(() => {
+    try {
+      await refreshWorkspace();
+      showToast("Workspace synchronized", "success");
+    } catch (err: any) {
+      showToast(err?.message || "Sync failed", "error");
+    } finally {
       setSyncing(false);
-      showToast("Channels synchronized", "success");
-    }, 500);
+    }
   };
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-surface dark:bg-[#09090b] flex items-center justify-center">
+        <div
+          className="w-10 h-10 rounded-full border-2 border-[#9a55ff] border-t-transparent animate-spin"
+          role="status"
+          aria-label="Authenticating"
+        />
+      </div>
+    );
+  }
+
+  const displayName = currentUser?.full_name || currentUser?.name || "Account";
+  const displayRole = currentUser?.role || "Owner";
+  const displayEmail = currentUser?.email || "";
 
   return (
     <div className="min-h-screen bg-surface dark:bg-[#09090b] font-body-md text-on-surface antialiased flex flex-col relative overflow-x-clip">
@@ -208,9 +294,10 @@ export default function DashboardLayout({
                 <Link
                   key={item.name}
                   href={item.href}
+                  onClick={() => handleNavClick(item.href)}
                   className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl transition-all text-sm font-semibold ${
                     isActive
-                      ? "bg-gradient-to-r from-[#b66dff] to-[#9a55ff] text-white shadow-md shadow-purple-500/25 font-bold"
+                      ? "btn-gradient-primary text-white shadow-md shadow-purple-500/25 font-bold"
                       : "text-on-surface-variant hover:text-[#9a55ff] hover:bg-surface-container-low"
                   }`}
                 >
@@ -281,10 +368,13 @@ export default function DashboardLayout({
                     <Link
                       key={item.name}
                       href={item.href}
-                      onClick={() => setMobileDrawerOpen(false)}
+                      onClick={() => {
+                        setMobileDrawerOpen(false);
+                        handleNavClick(item.href);
+                      }}
                       className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl transition-all text-sm font-semibold ${
                         isActive
-                          ? "bg-gradient-to-r from-[#b66dff] to-[#9a55ff] text-white shadow-md font-bold"
+                          ? "btn-gradient-primary text-white shadow-md font-bold"
                           : "text-on-surface-variant hover:text-[#9a55ff] hover:bg-surface-container-low"
                       }`}
                     >
@@ -427,7 +517,7 @@ export default function DashboardLayout({
               </button>
 
               {notifModalOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-surface-container-lowest rounded-xl shadow-stitch-card p-4 z-50 space-y-3 border border-outline-variant/30">
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-[#121215] rounded-xl shadow-stitch-card p-4 z-50 space-y-3 border border-outline-variant/30 dark:border-zinc-800">
                   <div className="flex items-center justify-between">
                     <h4 className="font-semibold text-sm text-on-surface">
                       Notifications {unreadCount > 0 ? `(${unreadCount})` : ""}
@@ -452,8 +542,10 @@ export default function DashboardLayout({
                       notifications.map((n) => (
                         <div
                           key={n.id}
-                          className={`p-2.5 flex items-start gap-2.5 rounded-lg ${
-                            !n.read ? "bg-surface-container" : "bg-surface-container-low"
+                          className={`p-2.5 flex items-start gap-2.5 rounded-lg border ${
+                            !n.read
+                              ? "bg-surface-container dark:bg-zinc-900 border-outline-variant/20 dark:border-zinc-800"
+                              : "bg-surface-container-low dark:bg-[#18181b]/60 border-transparent"
                           }`}
                         >
                           <span
@@ -511,8 +603,8 @@ export default function DashboardLayout({
                   <User size={15} />
                 </div>
                 <div className="hidden md:flex flex-col text-left">
-                  <span className="text-xs font-bold text-on-surface leading-tight">Sadman Kabir</span>
-                  <span className="text-[11px] text-on-surface-variant font-medium leading-tight">Owner</span>
+                  <span className="text-xs font-bold text-on-surface leading-tight">{displayName}</span>
+                  <span className="text-[11px] text-on-surface-variant font-medium leading-tight capitalize">{displayRole}</span>
                 </div>
                 <ChevronDown size={14} className="text-on-surface-variant hidden md:block" />
               </button>
@@ -524,9 +616,11 @@ export default function DashboardLayout({
                       <User size={18} />
                     </div>
                     <div className="min-w-0">
-                      <div className="font-bold text-sm text-on-surface truncate">Sadman Kabir</div>
-                      <div className="text-xs text-on-surface-variant truncate">Owner</div>
-                      <div className="text-[11px] text-on-surface-variant/70 truncate font-mono">admin@dialyra.com</div>
+                      <div className="font-bold text-sm text-on-surface truncate">{displayName}</div>
+                      <div className="text-xs text-on-surface-variant truncate capitalize">{displayRole}</div>
+                      {displayEmail && (
+                        <div className="text-[11px] text-on-surface-variant/70 truncate font-mono">{displayEmail}</div>
+                      )}
                     </div>
                   </div>
 
@@ -578,17 +672,43 @@ export default function DashboardLayout({
           </div>
         </header>
 
-        <main className="w-full min-w-0 max-w-full pt-20 px-4 sm:px-8 bg-transparent min-h-screen overflow-x-clip">
-          <div className="w-full max-w-full py-6 min-w-0">{children}</div>
+        <main className="w-full min-w-0 max-w-full pt-20 px-4 sm:px-8 bg-transparent min-h-screen overflow-x-clip relative">
+          {/* Always-rendered transparent loading circle over normal background */}
+          <div
+            className={`fixed inset-0 lg:left-[280px] top-16 bg-transparent z-30 flex items-center justify-center ${
+              workspaceLoading || isNavigating
+                ? "opacity-100"
+                : "opacity-0 pointer-events-none"
+            }`}
+            aria-hidden={!(workspaceLoading || isNavigating)}
+          >
+            <div
+              className="w-10 h-10 rounded-full border-2 border-[#9a55ff] border-t-transparent animate-spin"
+              role="status"
+              aria-label="Loading page"
+            />
+          </div>
+
+          <div
+            className={`w-full max-w-full py-6 min-w-0 ${
+              workspaceLoading || isNavigating
+                ? "opacity-0 pointer-events-none select-none"
+                : "opacity-100"
+            }`}
+          >
+            {children}
+          </div>
         </main>
       </div>
 
       <ConfirmModal
         isOpen={logoutModalOpen}
         onClose={() => setLogoutModalOpen(false)}
-        onConfirm={() => {
+        onConfirm={async () => {
           setLogoutModalOpen(false);
+          await api.auth.logout();
           showToast("Signed out of console", "info");
+          router.replace("/login");
         }}
         title="Log Out"
         description="You will need to sign in again to access call controls."

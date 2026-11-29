@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { ChevronDown, HelpCircle } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 
 interface FaqItem {
   q: string;
@@ -13,59 +13,62 @@ export function FaqSection() {
 
   const faqs: FaqItem[] = [
     {
-      q: "How does Dialyra connect to my WooCommerce or Shopify store?",
-      a: "Integration takes less than 2 minutes. Install our native WooCommerce plugin or configure a standard signed webhook in Shopify pointing to your Dialyra endpoint. The moment a customer selects 'Cash on Delivery' at checkout, Dialyra triggers the automated verification call.",
+      q: "How do I connect my store to Dialyra Management?",
+      a: "In Settings → Event Webhooks, pick your store platform (WooCommerce, Shopify, or Custom), enter your platform version if applicable, and copy the generated webhook URL into your store. You can also paste your store Callback URL so Dialyra notifies your store as soon as a customer confirms or cancels.",
     },
     {
-      q: "Do my customers need to install any mobile app to receive calls?",
-      a: "No! Dialyra initiates genuine outbound GSM voice calls over national telecommunications trunks directly to the customer's phone number. The call rings like a normal phone call on any mobile phone or landline.",
+      q: "What happens when a customer places a Cash on Delivery order?",
+      a: "Seconds after checkout, Dialyra places a normal phone call to the customer. They hear your greeting in Bengali or English and press a keypad digit — for example, Key 1 to confirm the order, Key 2 to cancel, or Key 3 to speak with a live agent.",
     },
     {
-      q: "What happens if a customer doesn't answer or their phone is busy?",
-      a: "Dialyra's Intelligent Retry Governor steps in automatically. Instead of failing immediately, the system tags the order as 'RETRY_QUEUED' and schedules up to 3 staggered call attempts (e.g., at 15 minutes, 45 minutes, and 2 hours), maximizing your order recovery rate.",
+      q: "Can different products use different call scripts or flows?",
+      a: "Yes. In the Products page, each product has its own External ID and an Assigned Flow dropdown. You can map high-value or fragile items to a custom confirmation flow while everything else uses your default flow.",
     },
     {
-      q: "Can I record custom brand voice prompts in Bengali?",
-      a: "Yes! You can upload high-fidelity studio-recorded `.wav` files in conversational Bengali or English directly through the Audio Library console. Dialyra splices dynamic order variables (Customer Name, Order Total, Items) into the audio stream in real time.",
+      q: "What happens if the customer doesn't answer or the line is busy?",
+      a: "Unanswered or busy calls are placed in the Call Queue and retried automatically based on your retry settings in Call settings. Calls only go out during the active days and time windows you set in the Schedule tab.",
     },
     {
-      q: "How does the shared balance pool work across multiple businesses?",
-      a: "Rather than managing separate pre-paid balances for each storefront, Dialyra unifies your funds into a single Distributed Multi-Business Pool. All your stores draw from this balance, and you can configure low-balance notification thresholds to prevent calling interruptions.",
+      q: "Can customers talk to a real person or call our number back?",
+      a: "Yes. You can route keypad transfers (such as Key 3) to a Department or Agent Extension, and you can enable Inbound calling in Settings so customers who call back are routed to an assigned flow automatically.",
     },
     {
-      q: "Can customers speak with a real human agent if they have questions?",
-      a: "Absolutely. With Live Human Escalation, customers can press DTMF Key 3 on their dialpad to be transferred instantly to your customer support department. Dialyra routes the live call to your agents via SIP softphones (such as MicroSIP, Linphone, or Zoiper) in under 250ms.",
+      q: "How do multiple stores and billing work?",
+      a: "You can manage multiple stores from the Businesses page under one account. All businesses share one Account Balance (in BDT), and every call's duration, outcome, keypad press, and cost are logged in Call History.",
     },
   ];
 
   return (
-    <section id="faq" className="py-24 bg-white border-t border-slate-200/80 scroll-mt-24">
+    <section id="faq" className="py-20 sm:py-24 bg-white/80 border-t border-slate-200/70 scroll-mt-24">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="text-center mb-14 space-y-4">
-          <h2 className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight">
-            Frequently asked questions
+        <div className="text-center mb-12 space-y-3">
+          <span className="text-xs font-semibold uppercase tracking-wider text-[#c88a08]">
+            — Questions &amp; Answers
+          </span>
+          <h2 className="text-3xl sm:text-4xl font-bold text-[#2d0b4e] tracking-tight">
+            Frequently Asked Questions
           </h2>
-          <p className="text-base text-slate-600 font-medium">
-            Everything you need to know about setting up Dialyra for your e-commerce operations.
+          <p className="text-sm sm:text-base text-slate-600">
+            Clear answers on how Dialyra Management connects to your store, places calls, and manages retries.
           </p>
         </div>
 
-        <div className="space-y-3.5">
+        <div className="space-y-3">
           {faqs.map((faq, index) => {
             const isOpen = openIndex === index;
             return (
               <div
                 key={index}
-                className="rounded-2xl border border-slate-200/90 overflow-hidden bg-slate-50/50 transition-colors"
+                className="rounded-2xl border border-slate-200/80 overflow-hidden bg-white shadow-2xs transition-colors"
               >
                 <button
                   type="button"
                   onClick={() => setOpenIndex(isOpen ? null : index)}
-                  className="w-full p-5 text-left flex items-center justify-between gap-4 font-bold text-slate-900 hover:text-[#9a55ff] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9a55ff]"
+                  className="w-full p-5 text-left flex items-center justify-between gap-4 font-semibold text-[#2d0b4e] hover:text-[#411264] transition-colors cursor-pointer"
                 >
-                  <span className="text-base sm:text-lg">{faq.q}</span>
+                  <span className="text-sm sm:text-base">{faq.q}</span>
                   <div
-                    className={`p-1 rounded-lg bg-white border border-slate-200 text-slate-600 shrink-0 transition-transform duration-200 ${
+                    className={`p-1.5 rounded-lg bg-[#fdfbfe] border border-slate-200 text-slate-500 shrink-0 transition-transform duration-200 ${
                       isOpen ? "rotate-180 text-[#9a55ff] border-[#9a55ff]/40" : ""
                     }`}
                   >
@@ -73,7 +76,7 @@ export function FaqSection() {
                   </div>
                 </button>
                 {isOpen && (
-                  <div className="px-5 pb-5 pt-1 text-sm text-slate-600 leading-relaxed border-t border-slate-100 bg-white">
+                  <div className="px-5 pb-5 pt-2 text-sm text-slate-600 leading-relaxed border-t border-slate-100">
                     {faq.a}
                   </div>
                 )}

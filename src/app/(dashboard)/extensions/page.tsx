@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useBusiness } from "@/context/BusinessContext";
+import { api } from "@/services/api";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import {
   PhoneCall,
@@ -25,71 +26,50 @@ interface Extension {
 }
 
 export default function ExtensionsPage() {
-  const { showToast } = useBusiness();
+  const { activeBusiness, showToast } = useBusiness();
 
-  const [extensions, setExtensions] = useState<Extension[]>([
-    {
-      id: "ext-1",
-      number: "101",
-      type: "Agent",
-      targetName: "Sadman Kabir",
-      protocol: "SIP / UDP",
-      status: "Active",
-    },
-    {
-      id: "ext-2",
-      number: "102",
-      type: "Agent",
-      targetName: "Customer Rep B",
-      protocol: "SIP / UDP",
-      status: "Active",
-    },
-    {
-      id: "ext-3",
-      number: "103",
-      type: "Agent",
-      targetName: "Senior Desk Lead",
-      protocol: "SIP / UDP",
-      status: "Active",
-    },
-    {
-      id: "ext-4",
-      number: "4001",
-      type: "Department",
-      targetName: "Customer Support Queue",
-      protocol: "Internal Queue",
-      status: "Active",
-    },
-    {
-      id: "ext-5",
-      number: "4002",
-      type: "Department",
-      targetName: "Order Escalations Queue",
-      protocol: "Internal Queue",
-      status: "Active",
-    },
-  ]);
+  const [extensions, setExtensions] = useState<Extension[]>([]);
+
+  const loadExtensions = useCallback(async () => {
+    if (!activeBusiness?.id) {
+      setExtensions([]);
+      return;
+    }
+    try {
+      const items = await api.extensions.list();
+      setExtensions(
+        items.map((ex: any) => ({
+          id: String(ex.id),
+          number: String(ex.extension_number || ex.extension || ex.id),
+          type: "Agent",
+          targetName: ex.display_name || ex.sip_username || `Extension #${ex.id}`,
+          protocol: ex.transport ? String(ex.transport).toUpperCase() : "SIP / UDP",
+          status: ex.is_active === false || ex.registration_status === "unregistered" ? "Standby" : "Active",
+        }))
+      );
+    } catch {
+      setExtensions([]);
+    }
+  }, [activeBusiness?.id]);
+
+  useEffect(() => {
+    loadExtensions();
+  }, [loadExtensions]);
 
   const [filterType, setFilterType] = useState<"all" | "Agent" | "Department">("all");
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [extToDelete, setExtToDelete] = useState<Extension | null>(null);
 
-  // Close modals on focus loss or Escape
+  // Close modals on Escape
   React.useEffect(() => {
-    const handleBlur = () => {
-      setCreateModalOpen(false);
-      setExtToDelete(null);
-    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setCreateModalOpen(false);
         setExtToDelete(null);
       }
     };
-    window.addEventListener("blur", handleBlur);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.removeEventListener("blur", handleBlur);
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, []);
@@ -105,27 +85,40 @@ export default function ExtensionsPage() {
     (e) => filterType === "all" || e.type === filterType
   );
 
-  const handleCreate = (e: React.FormEvent) => {
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.targetName.trim()) return;
-
-    const newExt: Extension = {
-      id: `ext-${Date.now()}`,
-      number: formData.number,
-      type: formData.type,
-      targetName: formData.targetName,
-      protocol: formData.protocol,
-      status: "Active",
-    };
-
-    setExtensions([...extensions, newExt]);
-    setCreateModalOpen(false);
-    showToast(`Extension #${newExt.number} created`, "success");
+    if (isSubmitting || !formData.targetName.trim()) return;
+    setIsSubmitting(true);
+    try {
+      await api.extensions.create({
+        extension: formData.number,
+        display_name: formData.targetName.trim(),
+        transport: formData.protocol.includes("TCP") ? "transport-tcp" : "transport-udp",
+      });
+      await loadExtensions();
+      setCreateModalOpen(false);
+      showToast(`Extension #${formData.number} created`, "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to create extension", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleDelete = (id: string, number: string) => {
-    setExtensions((prev) => prev.filter((e) => e.id !== id));
-    showToast(`Extension #${number} unassigned`, "info");
+  const handleDelete = async (id: string, number: string) => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      await api.extensions.delete(id);
+      setExtensions((prev) => prev.filter((e) => e.id !== id));
+      showToast(`Extension #${number} unassigned`, "info");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to delete extension", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const agentCount = extensions.filter((e) => e.type === "Agent").length;
@@ -269,12 +262,12 @@ export default function ExtensionsPage() {
                   <td className="py-4 px-5 text-right">
                     <button
                       onClick={() => setExtToDelete(ext)}
-                      className="px-3 py-1.5 rounded-full bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold inline-flex items-center gap-1 transition-all active:scale-95 cursor-pointer shadow-2xs"
+                      className="p-1.5 rounded-lg text-on-surface-variant hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
                       title="Delete Extension"
+                      aria-label="Delete Extension"
                       type="button"
                     >
-                      <Trash2 size={13} />
-                      <span>Delete</span>
+                      <Trash2 size={15} />
                     </button>
                   </td>
                 </tr>
@@ -381,9 +374,10 @@ export default function ExtensionsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="btn-gradient-primary text-white font-bold text-xs px-5 py-2 rounded-full shadow-md hover:shadow-lg transition cursor-pointer"
+                  disabled={isSubmitting}
+                  className="btn-gradient-primary text-white font-bold text-xs px-5 py-2 rounded-full shadow-md hover:shadow-lg transition cursor-pointer disabled:opacity-50"
                 >
-                  Create Extension
+                  {isSubmitting ? "Creating..." : "Create Extension"}
                 </button>
               </div>
             </form>

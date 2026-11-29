@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useBusiness } from "@/context/BusinessContext";
+import { api } from "@/services/api";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import {
   Users,
@@ -31,46 +32,65 @@ interface Agent {
 }
 
 export default function AgentsPage() {
-  const { showToast } = useBusiness();
+  const { activeBusiness, showToast } = useBusiness();
 
-  const [agents, setAgents] = useState<Agent[]>([
-    {
-      id: "ag-1",
-      name: "Sadman Kabir",
-      role: "Lead Dispatcher",
-      initials: "SK",
-      email: "sadman@store.com",
-      department: "Customer Support",
-      extension: "101",
-      status: "Available",
-      sipUser: "agent_101",
-      sipSecret: "dY!89_kLq#2m9",
-    },
-    {
-      id: "ag-2",
-      name: "Customer Rep B",
-      role: "Tier-1 Support",
-      initials: "CR",
-      email: "rep2@store.com",
-      department: "Customer Support",
-      extension: "102",
-      status: "Busy",
-      sipUser: "agent_102",
-      sipSecret: "vT!44_wMn#9p1",
-    },
-    {
-      id: "ag-3",
-      name: "Senior Desk Lead",
-      role: "Escalations",
-      initials: "SL",
-      email: "lead@store.com",
-      department: "Order Escalations",
-      extension: "103",
-      status: "Offline",
-      sipUser: "agent_103",
-      sipSecret: "xZ!91_aQk#7u3",
-    },
-  ]);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [departmentOptions, setDepartmentOptions] = useState<string[]>([]);
+
+  const loadAgents = useCallback(async () => {
+    if (!activeBusiness?.id) {
+      setAgents([]);
+      setDepartmentOptions([]);
+      return;
+    }
+    try {
+      const [items, deptItems] = await Promise.all([
+        api.agents.list(),
+        api.departments.list().catch(() => []),
+      ]);
+      const deptNames = Array.isArray(deptItems)
+        ? deptItems.map((d: any) => String(d.name || "").trim()).filter(Boolean)
+        : [];
+      setDepartmentOptions(deptNames);
+      if (deptNames.length > 0) {
+        setAgentForm((prev) =>
+          deptNames.includes(prev.department) ? prev : { ...prev, department: deptNames[0] }
+        );
+      }
+      setAgents(
+        items.map((a: any) => {
+          const name = String(a.name || `Agent #${a.id}`);
+          const initials = name
+            .split(" ")
+            .map((n: string) => n[0])
+            .join("")
+            .toUpperCase()
+            .substring(0, 2) || "AG";
+          const rawAvail = String(a.availability_status || a.availability || "available").toLowerCase();
+          const status: Agent["status"] =
+            rawAvail === "busy" ? "Busy" : rawAvail === "offline" || rawAvail === "paused" ? "Offline" : "Available";
+          return {
+            id: String(a.id),
+            name,
+            role: a.metadata?.role || "Support Agent",
+            initials,
+            email: a.email || "",
+            department: a.metadata?.department || "General",
+            extension: String(a.sip_extension || a.extension_id || "—"),
+            status,
+            sipUser: a.sip_username || `agent_${a.id}`,
+            sipSecret: a.sip_secret || "Managed by Main Engine",
+          };
+        })
+      );
+    } catch {
+      setAgents([]);
+    }
+  }, [activeBusiness?.id]);
+
+  useEffect(() => {
+    loadAgents();
+  }, [loadAgents]);
 
   const [filterStatus, setFilterStatus] = useState<"all" | "Available" | "Busy" | "Offline">("all");
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -79,13 +99,8 @@ export default function AgentsPage() {
   const [pwdVisible, setPwdVisible] = useState(false);
   const [agentToDelete, setAgentToDelete] = useState<Agent | null>(null);
 
-  // Close modals on focus loss or Escape
+  // Close modals on Escape
   React.useEffect(() => {
-    const handleBlur = () => {
-      setAddModalOpen(false);
-      setSipModalOpen(false);
-      setAgentToDelete(null);
-    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setAddModalOpen(false);
@@ -93,10 +108,8 @@ export default function AgentsPage() {
         setAgentToDelete(null);
       }
     };
-    window.addEventListener("blur", handleBlur);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.removeEventListener("blur", handleBlur);
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, []);
@@ -125,56 +138,65 @@ export default function AgentsPage() {
     setSipModalOpen(true);
   };
 
-  const handleToggleStatus = (id: string) => {
-    setAgents((prev) =>
-      prev.map((a) => {
-        if (a.id === id) {
-          const nextStatus: Agent["status"] =
-            a.status === "Available"
-              ? "Busy"
-              : a.status === "Busy"
-              ? "Offline"
-              : "Available";
-          showToast(`${a.name} is now ${nextStatus}`, "info");
-          return { ...a, status: nextStatus };
-        }
-        return a;
-      })
-    );
+  const [busyAgentId, setBusyAgentId] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleToggleStatus = async (id: string) => {
+    if (busyAgentId === id) return;
+    const current = agents.find((a) => a.id === id);
+    if (!current) return;
+    const nextStatus: Agent["status"] =
+      current.status === "Available" ? "Busy" : current.status === "Busy" ? "Offline" : "Available";
+    const apiStatus = nextStatus.toLowerCase() as "available" | "busy" | "offline";
+    setBusyAgentId(id);
+    try {
+      await api.agents.setAvailability(id, apiStatus);
+      setAgents((prev) => prev.map((a) => (a.id === id ? { ...a, status: nextStatus } : a)));
+      showToast(`${current.name} is now ${nextStatus}`, "info");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to update agent availability", "error");
+    } finally {
+      setBusyAgentId(null);
+    }
   };
 
-  const handleAddAgent = (e: React.FormEvent) => {
+  const handleAddAgent = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!agentForm.name.trim()) return;
-
-    const initials = agentForm.name
-      .split(" ")
-      .map((n) => n[0])
-      .join("")
-      .toUpperCase()
-      .substring(0, 2);
-
-    const newAgent: Agent = {
-      id: `ag-${Date.now()}`,
-      name: agentForm.name,
-      role: agentForm.role,
-      initials,
-      email: agentForm.email || `${initials.toLowerCase()}@store.com`,
-      department: agentForm.department,
-      extension: agentForm.extension,
-      status: "Available",
-      sipUser: `agent_${agentForm.extension}`,
-      sipSecret: `sec_${Math.random().toString(36).substring(2, 9)}!`,
-    };
-
-    setAgents([...agents, newAgent]);
-    setAddModalOpen(false);
-    showToast(`Agent "${newAgent.name}" registered`, "success");
+    if (isSubmitting || !agentForm.name.trim()) return;
+    setIsSubmitting(true);
+    try {
+      await api.agents.create({
+        name: agentForm.name.trim(),
+        email: agentForm.email.trim() || undefined,
+        sip_extension: agentForm.extension,
+        availability_status: "available",
+        metadata: {
+          role: agentForm.role,
+          department: agentForm.department,
+        },
+      });
+      await loadAgents();
+      setAddModalOpen(false);
+      showToast(`Agent "${agentForm.name.trim()}" registered`, "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to add agent", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleDeleteAgent = (id: string, name: string) => {
-    setAgents((prev) => prev.filter((a) => a.id !== id));
-    showToast(`Agent "${name}" removed`, "info");
+  const handleDeleteAgent = async (id: string, name: string) => {
+    if (busyAgentId === id) return;
+    setBusyAgentId(id);
+    try {
+      await api.agents.delete(id);
+      setAgents((prev) => prev.filter((a) => a.id !== id));
+      showToast(`Agent "${name}" removed`, "info");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to delete agent", "error");
+    } finally {
+      setBusyAgentId(null);
+    }
   };
 
   const availableCount = agents.filter((a) => a.status === "Available").length;
@@ -350,12 +372,12 @@ export default function AgentsPage() {
                   <td className="py-4 px-5 text-right">
                     <button
                       onClick={() => setAgentToDelete(ag)}
-                      className="px-3 py-1.5 rounded-full bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-bold inline-flex items-center gap-1 transition-all active:scale-95 cursor-pointer shadow-2xs"
+                      className="p-1.5 rounded-lg text-on-surface-variant hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
                       title="Delete Agent"
+                      aria-label="Delete Agent"
                       type="button"
                     >
-                      <Trash2 size={13} />
-                      <span>Delete</span>
+                      <Trash2 size={15} />
                     </button>
                   </td>
                 </tr>
@@ -449,8 +471,14 @@ export default function AgentsPage() {
                     onChange={(e) => setAgentForm({ ...agentForm, department: e.target.value })}
                     className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] appearance-none pr-8 cursor-pointer"
                   >
-                    <option>Customer Support</option>
-                    <option>Order Escalations</option>
+                    {(departmentOptions.length > 0
+                      ? departmentOptions
+                      : ["Customer Support", "Order Escalations"]
+                    ).map((deptName) => (
+                      <option key={deptName} value={deptName}>
+                        {deptName}
+                      </option>
+                    ))}
                   </select>
                   <ChevronDown size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none" />
                 </div>
@@ -466,9 +494,10 @@ export default function AgentsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="btn-gradient-primary text-white font-bold text-xs px-5 py-2 rounded-full shadow-md hover:shadow-lg transition cursor-pointer"
+                  disabled={isSubmitting}
+                  className="btn-gradient-primary text-white font-bold text-xs px-5 py-2 rounded-full shadow-md hover:shadow-lg transition cursor-pointer disabled:opacity-50"
                 >
-                  Register Agent
+                  {isSubmitting ? "Registering..." : "Register Agent"}
                 </button>
               </div>
             </form>

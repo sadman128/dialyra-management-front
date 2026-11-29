@@ -6,106 +6,90 @@ import { ArrowRight, ShieldCheck } from "lucide-react";
 
 export function LandingFooter() {
   return (
-    <footer className="bg-slate-950 text-white relative overflow-hidden">
-      {/* Decorative ambient gradient backdrop */}
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-48 bg-gradient-to-b from-[#411264]/40 via-[#9a55ff]/10 to-transparent pointer-events-none" />
-
-      {/* High-Impact Bottom CTA Banner */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-20 pb-16 relative z-10">
-        <div className="rounded-3xl bg-gradient-to-r from-[#411264] via-[#280044] to-[#411264] border border-purple-500/30 p-8 sm:p-14 text-center shadow-2xl relative overflow-hidden">
-          <div className="max-w-3xl mx-auto space-y-6">
-            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight">
-              Stop paying courier penalties for fake orders
+    <footer className="bg-[#1b0830] text-white relative overflow-hidden">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 pb-12 relative z-10">
+        {/* Bottom CTA Banner */}
+        <div className="rounded-3xl bg-gradient-primary p-8 sm:p-12 text-center shadow-2xl">
+          <div className="max-w-2xl mx-auto space-y-5">
+            <h2 className="text-2xl sm:text-4xl font-bold text-[#22063b] tracking-tight">
+              Confirm Every COD Order Before You Ship
             </h2>
-
-            <p className="text-base sm:text-lg text-purple-200">
-              Join leading e-commerce merchants recovering 85% of Return-to-Origin losses with instant outbound phone verification.
+            <p className="text-sm sm:text-base font-medium text-[#2d0b4e]/90">
+              Sign in to the Dialyra Management console to configure your store webhooks, call flows, and calling schedule.
             </p>
-
-            <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-4">
-              <Link
-                href="/register"
-                className="w-full sm:w-auto px-8 py-4 rounded-xl bg-[#f0a60a] hover:bg-[#fbbf24] text-slate-950 text-base font-black shadow-xl shadow-amber-500/25 active:scale-95 transition-colors flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-              >
-                <span>Registration</span>
-                <ArrowRight size={18} />
-              </Link>
+            <div className="pt-2 flex items-center justify-center gap-3">
               <Link
                 href="/login"
-                className="w-full sm:w-auto px-6 py-4 rounded-xl bg-white/10 hover:bg-white/20 text-white text-base font-bold border border-white/20 transition-colors text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400"
+                className="px-7 py-3 rounded-full btn-gradient-warning text-[#22063b] text-sm font-bold shadow-lg inline-flex items-center gap-2"
               >
-                Login
+                <span>Open Console</span>
+                <ArrowRight size={16} />
               </Link>
+              <a
+                href="#sandbox"
+                className="px-6 py-3 rounded-full bg-white/75 hover:bg-white text-[#22063b] text-sm font-semibold border border-[#22063b]/15 transition-colors"
+              >
+                Try Live Demo
+              </a>
             </div>
-
-            <div className="pt-2 flex flex-wrap items-center justify-center gap-4 text-xs text-purple-300">
-              <span className="flex items-center gap-1.5">
-                <ShieldCheck size={14} className="text-emerald-400" />
-                <span>Zero customer app required</span>
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-4 text-xs font-medium text-[#2d0b4e]/85">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck size={14} className="text-[#22063b]" />
+                No customer app needed
               </span>
-              <span className="text-purple-400/50">/</span>
-              <span>Pure GSM telecom audio</span>
-              <span className="text-purple-400/50">/</span>
-              <span>Instant WooCommerce &amp; Shopify integration</span>
+              <span>•</span>
+              <span>WooCommerce, Shopify &amp; Custom</span>
+              <span>•</span>
+              <span>Built by TriZync</span>
             </div>
           </div>
         </div>
 
-        {/* Footer Navigation Columns */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-8 pt-16 pb-12 border-b border-slate-800 text-sm">
-          {/* Brand Info */}
-          <div className="col-span-2 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#da8cff] to-[#9a55ff] flex items-center justify-center text-white font-black text-lg shadow-md shadow-purple-500/30">
+        {/* Footer Columns */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-8 pt-14 pb-10 border-b border-white/10 text-sm">
+          <div className="col-span-2 space-y-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#da8cff] to-[#9a55ff] flex items-center justify-center text-white font-bold text-base">
                 D
               </div>
-              <span className="text-xl font-black text-white tracking-tight">
-                Dialyra
+              <span className="text-lg font-bold text-white">
+                Dialyra Management
               </span>
             </div>
-            <p className="text-xs text-slate-400 leading-relaxed max-w-sm">
-              Autonomous Telephony Engine, Interactive IVR Keypress Verification &amp; Multi-Tenant Storefront Middleware.
+            <p className="text-xs text-purple-200/70 leading-relaxed max-w-sm">
+              Automated outbound phone order verification, keypad IVR flows, and real-time storefront callbacks.
             </p>
-            <div className="flex items-center gap-2 text-xs text-emerald-400 font-mono bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg w-fit">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>All Telephony Systems Operational</span>
-            </div>
           </div>
 
-          {/* Engine Features */}
-          <div className="space-y-3">
-            <h4 className="text-xs font-semibold text-slate-300">
-              Engine capabilities
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-semibold text-purple-200">
+              Overview
             </h4>
-            <ul className="space-y-2 text-xs text-slate-400">
-              <li><a href="#features" className="hover:text-white transition-colors">Order Sentinel</a></li>
-              <li><a href="#sandbox" className="hover:text-white transition-colors">Live Sandbox Simulator</a></li>
-              <li><a href="#features" className="hover:text-white transition-colors">Concurrency Governor</a></li>
-              <li><a href="#features" className="hover:text-white transition-colors">Studio Bengali Audio</a></li>
-              <li><a href="#features" className="hover:text-white transition-colors">SIP Softphone Bridge</a></li>
+            <ul className="space-y-2 text-xs text-purple-200/70">
+              <li><a href="#why-dialyra" className="hover:text-white transition-colors">Why Dialyra</a></li>
+              <li><a href="#sandbox" className="hover:text-white transition-colors">Live Demo</a></li>
+              <li><a href="#process" className="hover:text-white transition-colors">How It Works</a></li>
+              <li><a href="#roi-calculator" className="hover:text-white transition-colors">Savings Calculator</a></li>
+              <li><a href="#faq" className="hover:text-white transition-colors">FAQ</a></li>
             </ul>
           </div>
 
-          {/* Navigation & Access */}
-          <div className="space-y-3">
-            <h4 className="text-xs font-semibold text-slate-300">
-              Access
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-semibold text-purple-200">
+              Console
             </h4>
-            <ul className="space-y-2 text-xs text-slate-400">
-              <li><Link href="/login" className="hover:text-white transition-colors">Login</Link></li>
-              <li><Link href="/register" className="hover:text-white transition-colors">Registration</Link></li>
-              <li><Link href="/dashboard" className="hover:text-white transition-colors">Console</Link></li>
+            <ul className="space-y-2 text-xs text-purple-200/70">
+              <li><Link href="/login" className="hover:text-white transition-colors">Log in</Link></li>
+              <li><Link href="/dashboard" className="hover:text-white transition-colors">Dashboard</Link></li>
             </ul>
           </div>
         </div>
 
-        {/* Bottom Micro Copyright */}
-        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <p>© 2026 Dialyra Management. Built for telecommunications precision.</p>
+        <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-purple-200/70">
+          <p>© 2026 Dialyra Management · TriZync Solution · Sadman Hossain Sajid</p>
           <div className="flex items-center gap-6">
-            <span className="hover:text-slate-400 cursor-default">Privacy Policy</span>
-            <span className="hover:text-slate-400 cursor-default">Telecom Terms</span>
-            <span className="hover:text-slate-400 cursor-default">Security Whitepaper</span>
+            <span>Privacy</span>
+            <span>Terms</span>
           </div>
         </div>
       </div>

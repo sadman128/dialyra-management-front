@@ -5,17 +5,20 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Lock, Mail, ArrowRight, Eye, EyeOff } from "lucide-react";
 import { useToast } from "@/context/ToastContext";
+import { api } from "@/services/api";
+import { useBusiness } from "@/context/BusinessContext";
 
 export default function LoginPage() {
   const router = useRouter();
   const { toast } = useToast();
+  const { refreshWorkspace } = useBusiness();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!email || !password) {
@@ -24,10 +27,26 @@ export default function LoginPage() {
     }
 
     setIsLoading(true);
-    setTimeout(() => {
+    try {
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("dialyra_active_business_id");
+      }
+      const res = await api.auth.login(email.trim(), password);
+      const allowedIds = res.user?.allowed_business_ids;
+      const firstBiz =
+        (Array.isArray(allowedIds) && allowedIds.length > 0 ? allowedIds[0] : null) ??
+        res.businesses?.[0]?.id;
+      if (firstBiz && typeof window !== "undefined") {
+        localStorage.setItem("dialyra_active_business_id", String(firstBiz));
+      }
+      await refreshWorkspace();
       toast.success("Login successful", undefined, 3000);
       router.push("/dashboard");
-    }, 400);
+    } catch (err: any) {
+      toast.error(err?.message || "Invalid email or password.", "Login Failed", 4000);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -127,7 +146,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full mt-2 py-3.5 px-4 rounded-xl bg-[#f0a60a] hover:bg-[#fbbf24] text-slate-950 text-sm font-black shadow-lg shadow-amber-500/20 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              className="w-full mt-2 py-3.5 px-4 rounded-xl btn-gradient-primary text-white text-sm font-black shadow-lg shadow-purple-500/25 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
             >
               <span>{isLoading ? "Signing In..." : "Login"}</span>
               <ArrowRight size={16} />
@@ -137,14 +156,8 @@ export default function LoginPage() {
 
         {/* Footer Links */}
         <div className="mt-6 text-center space-y-2 text-xs">
-          <p className="text-slate-600 dark:text-zinc-400 font-medium">
-            Don&apos;t have an account?{" "}
-            <Link
-              href="/register"
-              className="font-bold text-[#411264] dark:text-[#da8cff] hover:text-[#9a55ff]"
-            >
-              Registration
-            </Link>
+          <p className="text-slate-500 dark:text-zinc-500 font-medium">
+            Need an account? Contact your Dialyra administrator.
           </p>
           <p>
             <Link

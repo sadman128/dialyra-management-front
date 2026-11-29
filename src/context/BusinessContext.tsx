@@ -1,29 +1,41 @@
 "use client";
 
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import { useToast } from "@/context/ToastContext";
 import {
+  api,
+  getAccessToken,
+  getActiveBusinessId,
+  AuthUser,
   BusinessStore,
   CallRecord,
-  mockBusinesses,
-  mockCalls,
   FlowSummary,
-  mockFlows,
   ProductItem,
-  mockProducts,
   AudioAsset,
-  mockAudioAssets,
-} from "@/mock/mockData";
-import { Icon } from "@/components/ui/Icon";
+} from "@/services/api";
+
+const EMPTY_BUSINESS: BusinessStore = {
+  id: "",
+  name: "No Business",
+  domain: "",
+  timezone: "Asia/Dhaka",
+  cachedBalance: 0,
+  status: "active",
+};
 
 interface BusinessContextType {
+  isLoading: boolean;
+  currentUser: AuthUser | null;
   accountBalance: number;
   businesses: BusinessStore[];
   activeBusiness: BusinessStore;
   setActiveBusinessId: (id: string) => void;
+  refreshWorkspace: () => Promise<void>;
+  refreshCalls: (limit?: number) => Promise<void>;
   calls: CallRecord[];
   allCalls: CallRecord[];
-  retryCall: (orderId: string) => void;
+  callsTotal: number;
+  retryCall: (orderId: string) => Promise<void>;
   topUpBalance: (amount: number) => void;
   showToast: (message: string, type?: "success" | "info" | "warning" | "error") => void;
   flows: FlowSummary[];
@@ -31,176 +43,401 @@ interface BusinessContextType {
   defaultFlow: FlowSummary | undefined;
   products: ProductItem[];
   allProducts: ProductItem[];
-  addProduct: (product: Omit<ProductItem, "id" | "createdAt">) => void;
-  updateProductFlow: (id: string | number, flowId: string, flowName: string) => void;
-  updateProduct: (product: ProductItem) => void;
-  deleteProduct: (id: string | number) => void;
-  importProducts: (items: Omit<ProductItem, "id" | "createdAt">[]) => void;
+  addProduct: (product: Omit<ProductItem, "id" | "createdAt">) => Promise<void>;
+  updateProductFlow: (id: string | number, flowId: string, flowName: string) => Promise<void>;
+  updateProduct: (product: ProductItem) => Promise<void>;
+  deleteProduct: (id: string | number) => Promise<void>;
+  importProducts: (items: Omit<ProductItem, "id" | "createdAt">[]) => Promise<void>;
   audioAssets: AudioAsset[];
-  addAudioAsset: (asset: Omit<AudioAsset, "id">) => AudioAsset;
-  deleteAudioAsset: (id: string) => void;
-  updateBusinessSettings: (updated: Partial<BusinessStore>) => void;
-  regenerateWebhookCode: () => string;
+  addAudioAsset: (asset: Omit<AudioAsset, "id"> & { id?: string }) => AudioAsset;
+  deleteAudioAsset: (id: string) => Promise<void>;
+  updateBusinessSettings: (updated: Partial<BusinessStore>) => Promise<void>;
+  regenerateWebhookCode: () => Promise<string>;
 }
 
 const BusinessContext = createContext<BusinessContextType | undefined>(undefined);
 
 export function BusinessProvider({ children }: { children: React.ReactNode }) {
   const { showToast: globalShowToast } = useToast();
-  const [accountBalance, setAccountBalance] = useState<number>(500.0);
-  const [businesses, setBusinesses] = useState<BusinessStore[]>(mockBusinesses);
-  const [activeBusinessId, setActiveBusinessIdState] = useState<string>("biz-1");
-  const [allCalls, setAllCalls] = useState<CallRecord[]>(mockCalls);
-  const [flows] = useState<FlowSummary[]>(mockFlows);
-  const [allProducts, setAllProducts] = useState<ProductItem[]>(mockProducts);
-  const [audioAssets, setAudioAssets] = useState<AudioAsset[]>(mockAudioAssets);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [accountBalance, setAccountBalance] = useState<number>(0);
+  const [businesses, setBusinesses] = useState<BusinessStore[]>([]);
+  const [activeBusinessId, setActiveBusinessIdState] = useState<string>("");
+  const [allCalls, setAllCalls] = useState<CallRecord[]>([]);
+  const [callsTotal, setCallsTotal] = useState<number>(0);
+  const [flows, setFlows] = useState<FlowSummary[]>([]);
+  const [allProducts, setAllProducts] = useState<ProductItem[]>([]);
+  const [audioAssets, setAudioAssets] = useState<AudioAsset[]>([]);
+  const loadSeqRef = useRef(0);
+
+  const showToast = useCallback(
+    (message: string, type: "success" | "info" | "warning" | "error" = "info") => {
+      globalShowToast(message, type, undefined, 3500);
+    },
+    [globalShowToast]
+  );
+
+  const loadBusinessScopedData = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    const [creditsRes, flowsRes, productsRes, callsRes, audioRes] =
+      await Promise.allSettled([
+        api.billing.getMyCredits(),
+        api.flows.list(),
+        api.products.list(),
+        api.calls.list({ limit: 7 }),
+        api.audio.list(),
+      ]);
+
+    if (seq !== loadSeqRef.current) return;
+
+    if (creditsRes.status === "fulfilled" && creditsRes.value) {
+      const bal = Number(creditsRes.value.balance);
+      setAccountBalance(!isNaN(bal) ? bal : 0);
+    }
+
+    setFlows(flowsRes.status === "fulfilled" ? flowsRes.value : []);
+    setAllProducts(productsRes.status === "fulfilled" ? productsRes.value : []);
+    if (callsRes.status === "fulfilled") {
+      setAllCalls(callsRes.value.data || []);
+      setCallsTotal(Number(callsRes.value.total ?? (callsRes.value.data || []).length));
+    } else {
+      setAllCalls([]);
+      setCallsTotal(0);
+    }
+
+    if (audioRes.status === "fulfilled") {
+      setAudioAssets(
+        audioRes.value.map((a) => ({
+          id: String(a.id),
+          name: a.name,
+          category: a.category || "ivr_prompt",
+          durationSec: Number(a.durationSec ?? a.duration ?? 0),
+          fileSizeBytes: Number(a.fileSizeBytes ?? a.file_size ?? 0),
+          fileSizeFormatted: a.fileSizeFormatted || "—",
+          codec: a.codec || "WAV",
+          url: a.url || api.audio.getStreamUrl(a.id),
+          createdAt: a.createdAt || "",
+        }))
+      );
+    } else {
+      setAudioAssets([]);
+    }
+  }, []);
+
+  const refreshWorkspace = useCallback(async () => {
+    const token = getAccessToken();
+    if (!token) {
+      setCurrentUser(null);
+      setBusinesses([]);
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const [meRes, bizRes] = await Promise.allSettled([
+        api.auth.me(),
+        api.businesses.list(),
+      ]);
+
+      let allowedIds: string[] = [];
+      let serverActiveId: string | null = null;
+
+      if (meRes.status === "fulfilled" && meRes.value?.user) {
+        setCurrentUser(meRes.value.user);
+        if (Array.isArray(meRes.value.user.allowed_business_ids)) {
+          allowedIds = meRes.value.user.allowed_business_ids.map(String);
+        }
+        if (meRes.value.active_business_id != null) {
+          serverActiveId = String(meRes.value.active_business_id);
+        }
+      }
+
+      if (bizRes.status === "fulfilled") {
+        const allList = bizRes.value;
+        const scopedList =
+          allowedIds.length > 0
+            ? allList.filter((b) => allowedIds.includes(String(b.id)))
+            : allList;
+        const list = scopedList.length > 0 ? scopedList : allList;
+        setBusinesses(list);
+
+        const storedBizId = getActiveBusinessId();
+        const isStoredValid =
+          storedBizId &&
+          list.some((b) => b.id === storedBizId) &&
+          (allowedIds.length === 0 || allowedIds.includes(storedBizId));
+
+        const chosen =
+          (isStoredValid ? list.find((b) => b.id === storedBizId) : undefined) ||
+          (serverActiveId ? list.find((b) => b.id === serverActiveId) : undefined) ||
+          list[0];
+
+        if (chosen) {
+          setActiveBusinessIdState(chosen.id);
+          if (typeof window !== "undefined") {
+            localStorage.setItem("dialyra_active_business_id", chosen.id);
+          }
+          await loadBusinessScopedData();
+        } else {
+          setActiveBusinessIdState("");
+          if (typeof window !== "undefined") {
+            localStorage.removeItem("dialyra_active_business_id");
+          }
+          setAllCalls([]);
+          setFlows([]);
+          setAllProducts([]);
+          setAudioAssets([]);
+          setAccountBalance(0);
+        }
+      } else {
+        if (serverActiveId && typeof window !== "undefined") {
+          setActiveBusinessIdState(serverActiveId);
+          localStorage.setItem("dialyra_active_business_id", serverActiveId);
+          await loadBusinessScopedData();
+        }
+        showToast(
+          bizRes.reason?.message || "Failed to load businesses from server.",
+          "error"
+        );
+      }
+    } catch (err: any) {
+      showToast(err?.message || "Failed to load workspace.", "error");
+    } finally {
+      setIsLoading(false);
+    }
+  }, [loadBusinessScopedData, showToast]);
+
+  const refreshCalls = useCallback(async (limit: number = 7) => {
+    if (!getAccessToken()) return;
+    try {
+      const res = await api.calls.list({ limit });
+      setAllCalls(res.data || []);
+      setCallsTotal(Number(res.total ?? (res.data || []).length));
+    } catch {
+      // ignore transient refresh failure
+    }
+  }, []);
+
+  useEffect(() => {
+    if (getAccessToken()) {
+      refreshWorkspace();
+    }
+  }, [refreshWorkspace]);
 
   const rawActive =
-    businesses.find((b) => b.id === activeBusinessId) || businesses[0];
+    businesses.find((b) => b.id === activeBusinessId) ||
+    businesses[0] ||
+    EMPTY_BUSINESS;
+
   const activeBusiness: BusinessStore = {
     ...rawActive,
-    cachedBalance: accountBalance,
+    cachedBalance: accountBalance || rawActive.cachedBalance || 0,
   };
 
-  // Calls strictly isolated per active business
-  const calls = allCalls.filter((c) => c.businessId === activeBusiness.id);
-
-  // Flows and products scoped to active business
-  const businessFlows = flows.filter((f) => f.businessId === activeBusiness.id);
-  const defaultFlow = businessFlows.find((f) => f.isDefault) || businessFlows[0];
-  const products = allProducts.filter((p) => p.businessId === activeBusiness.id);
-
-  const addProduct = (item: Omit<ProductItem, "id" | "createdAt">) => {
-    const newProduct: ProductItem = {
-      ...item,
-      id: `prod-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-      createdAt: new Date().toISOString().split("T")[0],
-    };
-    setAllProducts((prev) => [newProduct, ...prev]);
-    showToast(`Added product "${item.name}"`, "success");
-  };
-
-  const updateProductFlow = (id: string | number, flowId: string, flowName: string) => {
-    setAllProducts((prev) =>
-      prev.map((p) => (String(p.id) === String(id) ? { ...p, flowId, flowName, flow_id: flowId, flow_name: flowName } : p))
-    );
-    showToast(`Assigned flow "${flowName}" to product`, "success");
-  };
-
-  const updateProduct = (updated: ProductItem) => {
-    setAllProducts((prev) =>
-      prev.map((p) => (String(p.id) === String(updated.id) ? updated : p))
-    );
-    showToast(`Updated product "${updated.name}"`, "success");
-  };
-
-  const deleteProduct = (id: string | number) => {
-    setAllProducts((prev) => prev.filter((p) => String(p.id) !== String(id)));
-    showToast("Product deleted successfully", "info");
-  };
-
-  const importProducts = (items: Omit<ProductItem, "id" | "createdAt">[]) => {
-    const today = new Date().toISOString().split("T")[0];
-    const newItems: ProductItem[] = items.map((item, idx) => ({
-      ...item,
-      id: `prod-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 4)}`,
-      createdAt: today,
-    }));
-    setAllProducts((prev) => [...newItems, ...prev]);
-    showToast(`Imported ${items.length} products`, "success");
-  };
-
-  const addAudioAsset = (asset: Omit<AudioAsset, "id">) => {
-    const item: AudioAsset = {
-      ...asset,
-      id: `audio-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-    };
-    setAudioAssets((prev) => [item, ...prev]);
-    showToast(`"${item.name}" uploaded successfully`, "success");
-    return item;
-  };
-
-  const deleteAudioAsset = (id: string) => {
-    setAudioAssets((prev) => prev.filter((a) => a.id !== id));
-    showToast("Audio asset deleted", "info");
-  };
-
-  const showToast = (
-    message: string,
-    type: "success" | "info" | "warning" | "error" = "info"
-  ) => {
-    globalShowToast(message, type, undefined, 3000);
-  };
+  const calls = allCalls;
+  const businessFlows = flows;
+  const defaultFlow =
+    businessFlows.find((f) => String(f.id) === String(activeBusiness.default_flow_id)) ||
+    businessFlows.find((f) => f.isDefault) ||
+    businessFlows[0];
+  const products = allProducts;
 
   const setActiveBusinessId = (id: string) => {
     setActiveBusinessIdState(id);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("dialyra_active_business_id", id);
+    }
     const found = businesses.find((b) => b.id === id);
     if (found) {
-      showToast(`Switched active workspace to ${found.name}`, "success");
+      showToast(`Switched active business to ${found.name}`, "success");
+    }
+    setAllCalls([]);
+    setCallsTotal(0);
+    setFlows([]);
+    setAllProducts([]);
+    setAudioAssets([]);
+    setIsLoading(true);
+    loadBusinessScopedData()
+      .catch((err: any) => {
+        showToast(err?.message || "Failed to reload business data.", "error");
+      })
+      .finally(() => {
+        setIsLoading(false);
+      });
+  };
+
+  const addProduct = async (item: Omit<ProductItem, "id" | "createdAt">) => {
+    try {
+      const created = await api.products.create({
+        external_id: item.external_id,
+        name: item.name,
+        price: item.price,
+        flow_id: item.flow_id ?? item.flowId,
+      });
+      setAllProducts((prev) => [created, ...prev]);
+      showToast(`Added product "${item.name}"`, "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to add product.", "error");
+      throw err;
     }
   };
 
-  const retryCall = (orderId: string) => {
-    setAllCalls((prev) =>
-      prev.map((c) =>
-        c.orderId === orderId
-          ? {
-              ...c,
-              outcome: "RETRY_QUEUED",
-              canRetry: false,
-              attempts: [
-                {
-                  attemptNumber: c.attempts.length + 1,
-                  startedAt: "Just now (Queued)",
-                  outcome: "NO_ANSWER",
-                  durationSec: 0,
-                  costAmount: 0.0,
-                },
-                ...c.attempts,
-              ],
-            }
-          : c
-      )
-    );
-    showToast(`Instant redial queued for Order #${orderId}`, "success");
+  const updateProductFlow = async (
+    id: string | number,
+    flowId: string,
+    flowName: string
+  ) => {
+    try {
+      await api.products.updateFlow(id, flowId);
+      setAllProducts((prev) =>
+        prev.map((p) =>
+          String(p.id) === String(id)
+            ? { ...p, flowId, flowName, flow_id: flowId, flow_name: flowName }
+            : p
+        )
+      );
+      showToast(`Assigned flow "${flowName}" to product`, "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to update product flow.", "error");
+    }
+  };
+
+  const updateProduct = async (updated: ProductItem) => {
+    try {
+      const saved = await api.products.update(updated.id, {
+        external_id: updated.external_id,
+        name: updated.name,
+        price: updated.price,
+        flow_id: updated.flow_id ?? updated.flowId,
+      });
+      setAllProducts((prev) =>
+        prev.map((p) => (String(p.id) === String(updated.id) ? saved : p))
+      );
+      showToast(`Updated product "${updated.name}"`, "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to update product.", "error");
+      throw err;
+    }
+  };
+
+  const deleteProduct = async (id: string | number) => {
+    try {
+      await api.products.delete(id);
+      setAllProducts((prev) => prev.filter((p) => String(p.id) !== String(id)));
+      showToast("Product deleted successfully", "info");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to delete product.", "error");
+    }
+  };
+
+  const importProducts = async (items: Omit<ProductItem, "id" | "createdAt">[]) => {
+    try {
+      await api.products.importCsv({ products: items as ProductItem[] });
+      const refreshed = await api.products.list();
+      setAllProducts(refreshed);
+      showToast(`Imported ${items.length} products`, "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to import products.", "error");
+    }
+  };
+
+  const addAudioAsset = (asset: Omit<AudioAsset, "id"> & { id?: string }) => {
+    const item: AudioAsset = {
+      ...asset,
+      id: asset.id ? String(asset.id) : String(Date.now()),
+    };
+    setAudioAssets((prev) => [item, ...prev.filter((a) => a.id !== item.id)]);
+    return item;
+  };
+
+  const deleteAudioAsset = async (id: string) => {
+    try {
+      await api.audio.delete(id);
+      setAudioAssets((prev) => prev.filter((a) => a.id !== id));
+      showToast("Audio asset deleted", "info");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to delete audio asset.", "error");
+    }
+  };
+
+  const retryCall = async (orderId: string) => {
+    try {
+      await api.calls.retry(orderId);
+      setAllCalls((prev) =>
+        prev.map((c) =>
+          c.orderId === orderId
+            ? { ...c, outcome: "RETRY_QUEUED", canRetry: false }
+            : c
+        )
+      );
+      showToast(`Instant redial queued for Order #${orderId}`, "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to retry call.", "error");
+    }
   };
 
   const topUpBalance = (amount: number) => {
-    setAccountBalance((prev) => {
-      const next = prev + amount;
-      setBusinesses((bList) =>
-        bList.map((b) => ({ ...b, cachedBalance: next }))
+    setAccountBalance((prev) => prev + amount);
+  };
+
+  const updateBusinessSettings = async (updated: Partial<BusinessStore>) => {
+    try {
+      const saved = await api.settings.update(updated);
+      setBusinesses((prev) =>
+        prev.map((b) =>
+          b.id === activeBusiness.id
+            ? {
+                ...b,
+                ...saved,
+                name: saved.business_name || (updated as any).business_name || updated.name || b.name,
+                allowGlobalSipFallback:
+                  saved.allow_global_sip_fallback ?? b.allowGlobalSipFallback,
+                sipLoginPrefix: saved.sip_login_prefix ?? b.sipLoginPrefix,
+              }
+            : b
+        )
       );
-      return next;
-    });
-    showToast(`Added ৳${amount.toFixed(2)}`, "success");
+      await loadBusinessScopedData();
+      showToast("Settings updated successfully", "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to update settings.", "error");
+      throw err;
+    }
   };
 
-  const updateBusinessSettings = (updated: Partial<BusinessStore>) => {
-    setBusinesses((prev) =>
-      prev.map((b) => (b.id === activeBusinessId ? { ...b, ...updated } : b))
-    );
-    showToast("Settings updated successfully", "success");
-  };
-
-  const regenerateWebhookCode = () => {
-    const freshCode = `slug-${Math.random().toString(36).substring(2, 8)}`;
-    setBusinesses((prev) =>
-      prev.map((b) => (b.id === activeBusinessId ? { ...b, business_code: freshCode } : b))
-    );
-    showToast("Webhook code regenerated", "success");
-    return freshCode;
+  const regenerateWebhookCode = async (): Promise<string> => {
+    try {
+      const res = await api.settings.regenerateWebhookCode();
+      setBusinesses((prev) =>
+        prev.map((b) =>
+          b.id === activeBusiness.id
+            ? { ...b, business_code: res.business_code, webhook_url: res.webhook_url }
+            : b
+        )
+      );
+      showToast("Webhook code regenerated", "success");
+      return res.business_code;
+    } catch (err: any) {
+      showToast(err?.message || "Failed to regenerate webhook code.", "error");
+      return "";
+    }
   };
 
   return (
     <BusinessContext.Provider
       value={{
+        isLoading,
+        currentUser,
         accountBalance,
         businesses: businesses.map((b) => ({ ...b, cachedBalance: accountBalance })),
         activeBusiness,
         setActiveBusinessId,
+        refreshWorkspace,
+        refreshCalls,
         calls,
         allCalls,
+        callsTotal,
         retryCall,
         topUpBalance,
         showToast,

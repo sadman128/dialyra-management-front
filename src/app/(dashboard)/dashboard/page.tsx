@@ -1,17 +1,15 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useBusiness } from "@/context/BusinessContext";
-import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { TrafficDonutChart } from "@/components/dashboard/TrafficDonutChart";
-import { api, DashboardMetrics } from "@/services/api";
+import { api, DashboardMetrics, formatOrderDisplay } from "@/services/api";
 import {
   LayoutDashboard,
   PieChart,
   Wallet,
-  RotateCw,
-  Eye,
   ChevronDown,
   Search,
   Clock,
@@ -36,120 +34,61 @@ interface TimeframeStats {
   queueFootnote: string;
 }
 
-const BUSINESS_TIMEFRAME_DATA: Record<string, Record<TimeframeKey, TimeframeStats>> = {
-  "biz-1": {
-    today: {
-      label: "Today",
-      confirmed: 18,
-      inQueue: 3,
-      noAnswer: 11,
-      cancelled: 9,
-      summaryText: "38 Total Calls Today — Peak at 18:00 (14 calls)",
-      donutSubtitle: "Calls Today",
-      queueBadge: "Active Queue",
-      queueFootnote: "3 Pending calls in outbound queue",
-    },
-    last_week: {
-      label: "Last Week",
-      confirmed: 128,
-      inQueue: 0,
-      noAnswer: 76,
-      cancelled: 65,
-      summaryText: "269 Total Calls Past 7 Days — Peak Tuesday (52 calls)",
-      donutSubtitle: "Past 7 Days",
-      queueBadge: "Queue Cleared",
-      queueFootnote: "All 269 calls processed & completed",
-    },
-    last_month: {
-      label: "Last Month",
-      confirmed: 560,
-      inQueue: 0,
-      noAnswer: 330,
-      cancelled: 270,
-      summaryText: "1,160 Total Calls Last 30 Days — Peak 1st-5th (240 calls)",
-      donutSubtitle: "Last 30 Days",
-      queueBadge: "Queue Cleared",
-      queueFootnote: "All 1,160 calls processed & completed",
-    },
-    last_year: {
-      label: "Last Year",
-      confirmed: 6800,
-      inQueue: 0,
-      noAnswer: 4120,
-      cancelled: 3200,
-      summaryText: "14,120 Total Calls Past Year — Peak Eid Season (3,800 calls)",
-      donutSubtitle: "Past 12 Months",
-      queueBadge: "Queue Cleared",
-      queueFootnote: "All 14,120 calls processed & completed",
-    },
-    all_time: {
-      label: "All Time",
-      confirmed: 14800,
-      inQueue: 3,
-      noAnswer: 8900,
-      cancelled: 6870,
-      summaryText: "30,570 Total Lifetime Calls — Balanced 48.4% Confirmation",
-      donutSubtitle: "All Time Calls",
-      queueBadge: "Live Backlog",
-      queueFootnote: "3 Pending calls currently in outbound queue",
-    },
+const EMPTY_TIMEFRAME_META: Record<TimeframeKey, TimeframeStats> = {
+  today: {
+    label: "Today",
+    confirmed: 0,
+    inQueue: 0,
+    noAnswer: 0,
+    cancelled: 0,
+    summaryText: "0 Calls Today",
+    donutSubtitle: "Calls Today",
+    queueBadge: "Queue Cleared",
+    queueFootnote: "No pending calls in outbound queue",
   },
-  "biz-2": {
-    today: {
-      label: "Today",
-      confirmed: 12,
-      inQueue: 1,
-      noAnswer: 7,
-      cancelled: 5,
-      summaryText: "24 Total Calls Today — Peak at 19:30 (8 calls)",
-      donutSubtitle: "Calls Today",
-      queueBadge: "Active Queue",
-      queueFootnote: "1 Pending call in outbound queue",
-    },
-    last_week: {
-      label: "Last Week",
-      confirmed: 82,
-      inQueue: 0,
-      noAnswer: 48,
-      cancelled: 36,
-      summaryText: "166 Total Calls Past 7 Days — Peak Friday (38 calls)",
-      donutSubtitle: "Past 7 Days",
-      queueBadge: "Queue Cleared",
-      queueFootnote: "All 166 calls processed & completed",
-    },
-    last_month: {
-      label: "Last Month",
-      confirmed: 365,
-      inQueue: 0,
-      noAnswer: 215,
-      cancelled: 160,
-      summaryText: "740 Total Calls Last 30 Days — Peak Weekend Evenings",
-      donutSubtitle: "Last 30 Days",
-      queueBadge: "Queue Cleared",
-      queueFootnote: "All 740 calls processed & completed",
-    },
-    last_year: {
-      label: "Last Year",
-      confirmed: 4450,
-      inQueue: 0,
-      noAnswer: 2650,
-      cancelled: 2000,
-      summaryText: "9,100 Total Calls Past Year — Peak Festive Discounts",
-      donutSubtitle: "Past 12 Months",
-      queueBadge: "Queue Cleared",
-      queueFootnote: "All 9,100 calls processed & completed",
-    },
-    all_time: {
-      label: "All Time",
-      confirmed: 8400,
-      inQueue: 1,
-      noAnswer: 4900,
-      cancelled: 3700,
-      summaryText: "17,000 Total Lifetime Calls — Balanced 49.4% Confirmation",
-      donutSubtitle: "All Time Calls",
-      queueBadge: "Live Backlog",
-      queueFootnote: "1 Pending call currently in outbound queue",
-    },
+  last_week: {
+    label: "Last Week",
+    confirmed: 0,
+    inQueue: 0,
+    noAnswer: 0,
+    cancelled: 0,
+    summaryText: "0 Calls Past 7 Days",
+    donutSubtitle: "Past 7 Days",
+    queueBadge: "Queue Cleared",
+    queueFootnote: "No pending calls in outbound queue",
+  },
+  last_month: {
+    label: "Last Month",
+    confirmed: 0,
+    inQueue: 0,
+    noAnswer: 0,
+    cancelled: 0,
+    summaryText: "0 Calls Last 30 Days",
+    donutSubtitle: "Last 30 Days",
+    queueBadge: "Queue Cleared",
+    queueFootnote: "No pending calls in outbound queue",
+  },
+  last_year: {
+    label: "Last Year",
+    confirmed: 0,
+    inQueue: 0,
+    noAnswer: 0,
+    cancelled: 0,
+    summaryText: "0 Calls Past Year",
+    donutSubtitle: "Past 12 Months",
+    queueBadge: "Queue Cleared",
+    queueFootnote: "No pending calls in outbound queue",
+  },
+  all_time: {
+    label: "All Time",
+    confirmed: 0,
+    inQueue: 0,
+    noAnswer: 0,
+    cancelled: 0,
+    summaryText: "0 Lifetime Calls",
+    donutSubtitle: "All Time Calls",
+    queueBadge: "Queue Cleared",
+    queueFootnote: "No pending calls in outbound queue",
   },
 };
 
@@ -177,35 +116,53 @@ function formatOutcome(outcome: string) {
 }
 
 export default function DashboardPage() {
-  const { accountBalance, activeBusiness, businesses, calls, retryCall, showToast } = useBusiness();
+  const router = useRouter();
+  const { accountBalance, activeBusiness, businesses, calls, refreshCalls, showToast } = useBusiness();
   const [search, setSearch] = useState("");
   const [rechargeModalOpen, setRechargeModalOpen] = useState(false);
-  const [callToRetry, setCallToRetry] = useState<(typeof calls)[0] | null>(null);
   const [showChartOnMobile, setShowChartOnMobile] = useState(false);
 
   React.useEffect(() => {
-    const handleBlur = () => {
-      setRechargeModalOpen(false);
-      setCallToRetry(null);
+    refreshCalls();
+    const onFocus = () => refreshCalls();
+    window.addEventListener("focus", onFocus);
+    const interval = setInterval(() => refreshCalls(), 30000);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      clearInterval(interval);
     };
+  }, [refreshCalls]);
+
+  // Compute real stats from the actual calls array
+  const realStats = useMemo(() => {
+    const confirmed = calls.filter(c => c.outcome === "CONFIRMED").length;
+    const cancelled = calls.filter(c => c.outcome === "CANCELLED").length;
+    const noAnswer = calls.filter(c => c.outcome === "NO_ANSWER" || c.outcome === "BUSY").length;
+    const inQueue = calls.filter(c => c.outcome === "QUEUED" || c.outcome === "RETRY_QUEUED").length;
+    const total = calls.length;
+    return { confirmed, cancelled, noAnswer, inQueue, total };
+  }, [calls]);
+
+  React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setRechargeModalOpen(false);
-        setCallToRetry(null);
       }
     };
-    window.addEventListener("blur", handleBlur);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.removeEventListener("blur", handleBlur);
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, []);
 
-  const [timeframe, setTimeframe] = useState<TimeframeKey>("today");
+  const [timeframe, setTimeframe] = useState<TimeframeKey>("all_time");
   const [liveMetrics, setLiveMetrics] = useState<DashboardMetrics | null>(null);
 
   useEffect(() => {
+    if (!activeBusiness?.id) {
+      setLiveMetrics(null);
+      return;
+    }
     let active = true;
     api.dashboard
       .getMetrics(timeframe)
@@ -216,7 +173,7 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [timeframe, activeBusiness.id]);
+  }, [timeframe, activeBusiness?.id]);
 
   const [activeAlert, setActiveAlert] = useState<{
     id: string;
@@ -227,8 +184,7 @@ export default function DashboardPage() {
     onAction?: () => void;
   } | null>(null);
 
-  const currentBizStats = BUSINESS_TIMEFRAME_DATA[activeBusiness.id] || BUSINESS_TIMEFRAME_DATA["biz-1"];
-  const fallbackStats = currentBizStats[timeframe];
+  const fallbackStats = EMPTY_TIMEFRAME_META[timeframe];
   const tfData = liveMetrics?.timeframes?.[timeframe];
   const currentStats = tfData
     ? {
@@ -249,6 +205,16 @@ export default function DashboardPage() {
         cancelled: liveMetrics.outcomesDonut.cancelled,
         inQueue: liveMetrics.outcomesDonut.inQueue,
       }
+    : realStats.total > 0
+    ? {
+        ...fallbackStats,
+        confirmed: realStats.confirmed,
+        noAnswer: realStats.noAnswer,
+        cancelled: realStats.cancelled,
+        inQueue: realStats.inQueue,
+        summaryText: `${realStats.total} Total Calls`,
+        donutSubtitle: "Live Data",
+      }
     : fallbackStats;
 
   const totalCompletedOrders = currentStats.confirmed + currentStats.noAnswer + currentStats.cancelled;
@@ -260,18 +226,24 @@ export default function DashboardPage() {
   const cancelledPercent = totalCallsWithQueue > 0 ? (currentStats.cancelled / totalCallsWithQueue) * 100 : 0;
   const inQueuePercent = totalCallsWithQueue > 0 ? (queuedCallsCount / totalCallsWithQueue) * 100 : 0;
 
-  const walletCapAmount = 1000.0;
-  const currentWalletBalance = accountBalance;
+  const currentWalletBalance = liveMetrics?.wallet?.balance ?? accountBalance;
+  const walletCapAmount = Math.max(1000, currentWalletBalance);
   const usedWalletAmount = Math.max(0, walletCapAmount - currentWalletBalance);
-  const walletAvailPercent = Math.min(100, Math.max(0, (currentWalletBalance / walletCapAmount) * 100));
-  const averageDailySpend = 14.25;
-  const estimatedDaysRemaining = (currentWalletBalance / averageDailySpend).toFixed(1);
+  const walletAvailPercent = walletCapAmount > 0 ? Math.min(100, Math.max(0, (currentWalletBalance / walletCapAmount) * 100)) : 0;
+  const averageDailySpend = liveMetrics?.wallet?.averageDailySpend ?? 0;
+  const estimatedDaysRemaining =
+    liveMetrics?.wallet?.estimatedDaysRemaining !== undefined
+      ? String(liveMetrics.wallet.estimatedDaysRemaining)
+      : averageDailySpend > 0
+      ? (currentWalletBalance / averageDailySpend).toFixed(1)
+      : "—";
 
   const filteredCalls = calls.filter(
     (c) =>
-      c.orderId.includes(search) ||
-      c.customerName.toLowerCase().includes(search.toLowerCase()) ||
-      c.normalizedPhone.includes(search)
+      (c.orderId || "").toLowerCase().includes(search.toLowerCase()) ||
+      (c.externalOrderId || "").toLowerCase().includes(search.toLowerCase()) ||
+      (c.customerName || "").toLowerCase().includes(search.toLowerCase()) ||
+      (c.normalizedPhone || "").includes(search)
   );
 
   const displayedCalls = filteredCalls.slice(0, 5);
@@ -286,12 +258,6 @@ export default function DashboardPage() {
           </span>
           Dashboard
         </h1>
-
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <span className="text-sm text-on-surface-variant font-medium bg-white dark:bg-[#18181b] px-3.5 py-1.5 rounded-full border border-outline-variant/30 dark:border-zinc-800 shadow-2xs">
-            Business: <strong className="text-on-surface font-bold">{activeBusiness.name}</strong>
-          </span>
-        </div>
       </div>
 
       {activeAlert && (
@@ -332,21 +298,16 @@ export default function DashboardPage() {
       )}
 
       {/* Call Statistics + Account Balance (Account Balance +10% wider) */}
-      <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] gap-6 items-stretch w-full min-w-0">
-        <div className="bg-white dark:bg-[#121215] rounded-2xl p-3.5 sm:p-5 shadow-sm border border-outline-variant/30 dark:border-zinc-800/80 flex flex-col justify-between transition-all w-full min-w-0 overflow-hidden">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-outline-variant/20 w-full min-w-0">
+      <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] gap-5 items-stretch w-full min-w-0">
+        <div className="bg-white dark:bg-[#121215] rounded-2xl p-3 sm:p-4 shadow-sm border border-outline-variant/30 dark:border-zinc-800/80 flex flex-col justify-between transition-all w-full min-w-0 overflow-hidden">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-outline-variant/20 w-full min-w-0">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="p-2 rounded-xl bg-purple-500/10 text-[#9a55ff] border border-purple-500/20 flex items-center justify-center shrink-0">
                 <PieChart size={18} />
               </div>
-              <div className="flex flex-col min-w-0">
-                <span className="text-base sm:text-lg font-bold text-on-surface tracking-tight truncate">
-                  Call Statistics
-                </span>
-                <span className="text-xs text-on-surface-variant font-medium truncate">
-                  {currentStats.summaryText}
-                </span>
-              </div>
+              <span className="text-base sm:text-lg font-bold text-on-surface tracking-tight truncate">
+                Call Statistics
+              </span>
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
@@ -475,16 +436,11 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <div className="bg-white dark:bg-[#121215] rounded-2xl p-4 sm:p-5 shadow-sm border border-outline-variant/30 dark:border-zinc-800/80 flex flex-col justify-between gap-3.5 transition-all w-full min-w-0">
-          <div className="flex items-center justify-between pb-2.5 border-b border-outline-variant/20">
-            <div>
-              <span className="text-xs sm:text-sm text-on-surface font-semibold block">
-                Account Balance
-              </span>
-              <span className="text-[11px] text-on-surface-variant font-medium">
-                Shared across businesses
-              </span>
-            </div>
+        <div className="bg-white dark:bg-[#121215] rounded-2xl p-3 sm:p-4 shadow-sm border border-outline-variant/30 dark:border-zinc-800/80 flex flex-col justify-between gap-2.5 transition-all w-full min-w-0">
+          <div className="flex items-center justify-between pb-2 border-b border-outline-variant/20">
+            <span className="text-xs sm:text-sm text-on-surface font-semibold block">
+              Account Balance
+            </span>
             <div className="p-2 rounded-xl bg-purple-500/10 text-[#9a55ff] border border-purple-500/20 flex items-center justify-center shadow-2xs">
               <Wallet size={18} />
             </div>
@@ -587,6 +543,9 @@ export default function DashboardPage() {
                   Order ID
                 </th>
                 <th className="py-3 px-5 text-xs text-on-surface-variant font-semibold">
+                  Ref ID
+                </th>
+                <th className="py-3 px-5 text-xs text-on-surface-variant font-semibold">
                   Customer Name
                 </th>
                 <th className="py-3 px-5 text-xs text-on-surface-variant font-semibold">
@@ -604,9 +563,6 @@ export default function DashboardPage() {
                 <th className="py-3 px-5 text-xs text-on-surface-variant font-semibold">
                   Outcome Status
                 </th>
-                <th className="py-3 px-5 text-xs text-on-surface-variant font-semibold text-right">
-                  Action
-                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-variant/15 text-sm">
@@ -620,39 +576,46 @@ export default function DashboardPage() {
                 displayedCalls.map((call) => {
                   const status = formatOutcome(call.outcome);
                   return (
-                    <tr key={call.id} className="hover:bg-purple-500/[0.04] transition-colors">
+                    <tr
+                      key={call.id}
+                      onClick={() => router.push("/call-history")}
+                      className="hover:bg-purple-500/[0.04] transition-colors cursor-pointer"
+                    >
                       <td className="py-3.5 px-5">
                         <div className="font-bold text-sm sm:text-base text-[#9a55ff] dark:text-[#da8cff]">
-                          #{call.orderId}
+                          #{call.externalOrderId || call.orderId}
                         </div>
                         <div className="text-xs text-on-surface-variant font-medium">
                           {call.orderAmount}
                         </div>
+                      </td>
+                      <td className="py-3.5 px-5 text-xs font-mono font-semibold text-on-surface-variant">
+                        #{call.orderId}
                       </td>
 
                       <td className="py-3.5 px-5 text-sm text-on-surface font-semibold">
                         {call.customerName}
                       </td>
 
-                      <td className="py-3.5 px-5 font-mono text-sm font-bold text-on-surface">
+                      <td className="py-3.5 px-5 text-sm font-semibold text-on-surface tabular-nums">
                         {call.normalizedPhone}
                       </td>
 
                       <td className="py-3.5 px-5">
                         {call.dtmfKey ? (
-                          <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-surface-container-low text-on-surface font-mono font-bold text-xs border border-outline-variant/30 shadow-2xs">
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-surface-container-low text-on-surface font-semibold text-xs border border-outline-variant/30 shadow-2xs tabular-nums">
                             <span>Key {call.dtmfKey}</span>
                           </span>
                         ) : (
-                          <span className="text-xs text-on-surface-variant font-mono">—</span>
+                          <span className="text-xs text-on-surface-variant">—</span>
                         )}
                       </td>
 
-                      <td className="py-3.5 px-5 font-mono text-sm text-on-surface-variant font-semibold">
+                      <td className="py-3.5 px-5 text-sm text-on-surface-variant font-medium tabular-nums">
                         {call.durationSec > 0 ? `${call.durationSec}s` : "0s"}
                       </td>
 
-                      <td className="py-3.5 px-5 font-mono text-sm font-bold text-on-surface">
+                      <td className="py-3.5 px-5 text-sm font-semibold text-on-surface tabular-nums">
                         ৳ {call.costAmount ? call.costAmount.toFixed(2) : "0.00"}
                       </td>
 
@@ -661,30 +624,6 @@ export default function DashboardPage() {
                           <span className={`w-2 h-2 rounded-full ${status.dot}`} aria-hidden="true" />
                           <span>{status.label}</span>
                         </span>
-                      </td>
-
-                      <td className="py-3.5 px-5 text-right">
-                        {call.canRetry ? (
-                          <button
-                            onClick={() => setCallToRetry(call)}
-                            className="w-[84px] h-[30px] rounded-full btn-gradient-warning text-white shadow-xs hover:shadow active:scale-95 transition-all inline-flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer"
-                            type="button"
-                            title="Retry Call"
-                            aria-label="Retry Call"
-                          >
-                            <RotateCw size={13} />
-                            <span>Retry</span>
-                          </button>
-                        ) : (
-                          <Link
-                            href="/call-history"
-                            className="w-[84px] h-[30px] rounded-full btn-gradient-primary text-white shadow-xs hover:shadow active:scale-95 transition-all inline-flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer"
-                            title="View Details"
-                          >
-                            <Eye size={13} />
-                            <span>View</span>
-                          </Link>
-                        )}
                       </td>
                     </tr>
                   );
@@ -770,22 +709,6 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
-
-      <ConfirmModal
-        isOpen={!!callToRetry}
-        onClose={() => setCallToRetry(null)}
-        onConfirm={() => {
-          if (callToRetry) {
-            retryCall(callToRetry.orderId);
-            setCallToRetry(null);
-          }
-        }}
-        title="Retry Call"
-        description={`Trigger an immediate outbound call for Order #${callToRetry?.orderId} to ${callToRetry?.customerName} (${callToRetry?.normalizedPhone})?`}
-        confirmText="Retry Now"
-        variant="warning"
-        icon="history"
-      />
     </div>
   );
 }

@@ -2,7 +2,8 @@
 
 import React, { useState } from "react";
 import { useBusiness } from "@/context/BusinessContext";
-import { COUNTRY_CODES } from "@/mock/mockData";
+import { api } from "@/services/api";
+import { COUNTRY_CODES } from "@/lib/constants";
 import {
   Building2,
   Search,
@@ -19,25 +20,55 @@ import {
   ExternalLink,
   ChevronDown,
   X,
+  Trash2,
+  AlertTriangle,
 } from "lucide-react";
 
-const BUSINESS_FLOWS: Record<string, { count: number; defaultFlow: string }> = {
-  "biz-1": { count: 3, defaultFlow: "Order Confirmation Flow" },
-  "biz-2": { count: 1, defaultFlow: "Standard Checkout Validation Flow" },
-};
-
 export default function BusinessesPage() {
-  const { accountBalance, businesses, activeBusiness, setActiveBusinessId, showToast } = useBusiness();
+  const {
+    accountBalance,
+    businesses,
+    activeBusiness,
+    businessFlows,
+    defaultFlow,
+    allCalls,
+    setActiveBusinessId,
+    refreshWorkspace,
+    showToast,
+  } = useBusiness();
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, boolean>>({});
   const [filterQuery, setFilterQuery] = useState("");
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [businessToDelete, setBusinessToDelete] = useState<(typeof businesses)[0] | null>(null);
+  const [deleteConfirmName, setDeleteConfirmName] = useState("");
+  const [isDeletingBusiness, setIsDeletingBusiness] = useState(false);
+  const [isCreatingStore, setIsCreatingStore] = useState(false);
+  const [todayCallsCount, setTodayCallsCount] = useState<number | null>(null);
+
+  React.useEffect(() => {
+    if (!activeBusiness?.id) return;
+    let cancelled = false;
+    api.calls
+      .stats()
+      .then((s) => {
+        if (!cancelled && s && typeof s.today_calls === "number") {
+          setTodayCallsCount(s.today_calls);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeBusiness?.id]);
 
   // Close modal on Escape key
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setCreateModalOpen(false);
+        setBusinessToDelete(null);
+        setDeleteConfirmName("");
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -54,7 +85,7 @@ export default function BusinessesPage() {
   const [newStorePhone, setNewStorePhone] = useState("");
   const [newStoreTimezone, setNewStoreTimezone] = useState("Asia/Dhaka");
   const [newStoreTrigger, setNewStoreTrigger] = useState<"instant" | "manual">("instant");
-  const [newStoreFallback, setNewStoreFallback] = useState(true);
+  const [newStoreFallback, setNewStoreFallback] = useState(false);
   const [newStorePrefix, setNewStorePrefix] = useState("");
 
   const filteredBusinesses = businesses.filter((b) => {
@@ -75,18 +106,45 @@ export default function BusinessesPage() {
     setRevealedSecrets((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const handleCreateStore = (e: React.FormEvent) => {
+  const handleCreateStore = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newStoreName.trim()) return;
-    const fullPhone = newStorePhone.trim() ? `${newStoreCountry} ${newStorePhone.trim()}` : newStoreCountry;
-    showToast(`Business "${newStoreName}" created (${fullPhone})`, "success");
-    setCreateModalOpen(false);
-    setNewStoreName("");
-    setNewStoreDomain("");
-    setNewStoreEmail("");
-    setNewStoreCountry("+880");
-    setNewStorePhone("");
-    setNewStorePrefix("");
+    if (isCreatingStore || !newStoreName.trim()) return;
+    setIsCreatingStore(true);
+    const fullPhone = newStorePhone.trim() ? `${newStoreCountry}${newStorePhone.trim()}` : newStoreCountry;
+    try {
+      const created = await api.businesses.create({
+        name: newStoreName.trim(),
+        domain: newStoreDomain.trim() || "localhost",
+        email: newStoreEmail.trim() || undefined,
+        phone: fullPhone,
+        timezone: newStoreTimezone,
+        allow_global_sip_fallback: newStoreFallback,
+        sip_login_prefix: newStorePrefix.trim() || undefined,
+      });
+      await refreshWorkspace();
+      if (created?.id) {
+        setActiveBusinessId(String(created.id));
+        await api.settings
+          .update({
+            instant_call: newStoreTrigger === "instant",
+            default_country_code: newStoreCountry,
+          })
+          .catch(() => {});
+      }
+      showToast(`Business "${newStoreName.trim()}" created`, "success");
+      setCreateModalOpen(false);
+      setNewStoreName("");
+      setNewStoreDomain("");
+      setNewStoreEmail("");
+      setNewStoreCountry("+880");
+      setNewStorePhone("");
+      setNewStoreFallback(false);
+      setNewStorePrefix("");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to create business", "error");
+    } finally {
+      setIsCreatingStore(false);
+    }
   };
 
   return (
@@ -174,7 +232,20 @@ export default function BusinessesPage() {
           </div>
           <div className="my-0.5">
             <span className="text-xl sm:text-2xl font-bold text-gray-950 dark:text-zinc-50 tracking-tight">
-              72
+              {todayCallsCount !== null
+                ? todayCallsCount
+                : allCalls.filter((c) => {
+                    const ts = c.startedAt || c.createdAt;
+                    if (!ts) return false;
+                    const d = new Date(ts);
+                    const now = new Date();
+                    return (
+                      !isNaN(d.getTime()) &&
+                      d.getFullYear() === now.getFullYear() &&
+                      d.getMonth() === now.getMonth() &&
+                      d.getDate() === now.getDate()
+                    );
+                  }).length}
             </span>
           </div>
         </div>
@@ -197,10 +268,11 @@ export default function BusinessesPage() {
             <tbody className="divide-y divide-outline-variant/15 text-xs sm:text-sm text-on-surface">
               {filteredBusinesses.map((biz) => {
                 const isActive = biz.id === activeBusiness.id;
-                const flowInfo = BUSINESS_FLOWS[biz.id] || {
-                  count: 1,
-                  defaultFlow: biz.boundFlowName,
-                };
+                const flowCount = biz.flow_count ?? (isActive ? businessFlows.length : 1);
+                const defaultFlowName =
+                  biz.default_flow_name ||
+                  (isActive ? defaultFlow?.name : biz.boundFlowName) ||
+                  "Default Flow";
 
                 return (
                   <tr
@@ -296,7 +368,7 @@ export default function BusinessesPage() {
                     {/* 4. Number of Flows */}
                     <td className="py-3.5 px-5">
                       <span className="inline-flex items-center px-3 py-1 rounded-full bg-surface-container-low text-on-surface font-mono font-bold text-xs border border-outline-variant/30 shadow-2xs">
-                        {flowInfo.count} {flowInfo.count === 1 ? "Flow" : "Flows"}
+                        {flowCount} {flowCount === 1 ? "Flow" : "Flows"}
                       </span>
                     </td>
 
@@ -305,30 +377,44 @@ export default function BusinessesPage() {
                       <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-low border border-outline-variant/30 shadow-2xs">
                         <GitBranch size={13} className="text-[#9a55ff] shrink-0" />
                         <span className="text-xs font-semibold text-on-surface truncate max-w-[180px]">
-                          {flowInfo.defaultFlow}
+                          {defaultFlowName}
                         </span>
                       </div>
                     </td>
 
                     {/* 6. Action */}
                     <td className="py-3.5 px-5 text-right">
-                      {isActive ? (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold select-none">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                          <span>Active Business</span>
-                        </span>
-                      ) : (
+                      <div className="inline-flex items-center justify-end gap-2">
+                        {isActive ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold select-none">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            <span>Active Business</span>
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              setActiveBusinessId(biz.id);
+                              showToast(`Switched active business to "${biz.name}"`, "info");
+                            }}
+                            className="px-4 py-1.5 rounded-full btn-gradient-warning text-gray-950 text-xs font-bold shadow-2xs hover:shadow transition-all active:scale-95 cursor-pointer"
+                            type="button"
+                          >
+                            Switch
+                          </button>
+                        )}
                         <button
-                          onClick={() => {
-                            setActiveBusinessId(biz.id);
-                            showToast(`Switched active business to "${biz.name}"`, "info");
-                          }}
-                          className="px-4 py-1.5 rounded-full btn-gradient-warning text-gray-950 text-xs font-bold shadow-2xs hover:shadow transition-all active:scale-95 cursor-pointer"
                           type="button"
+                          onClick={() => {
+                            setBusinessToDelete(biz);
+                            setDeleteConfirmName("");
+                          }}
+                          title="Delete Business"
+                          aria-label={`Delete ${biz.name}`}
+                          className="p-2 rounded-full border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition cursor-pointer"
                         >
-                          Switch
+                          <Trash2 size={14} />
                         </button>
-                      )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -498,19 +584,124 @@ export default function BusinessesPage() {
               <div className="pt-2 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
+                  disabled={isCreatingStore}
                   onClick={() => setCreateModalOpen(false)}
-                  className="px-4 py-2 rounded-full text-xs font-semibold text-on-surface-variant hover:bg-surface-container transition cursor-pointer"
+                  className="px-4 py-2 rounded-full text-xs font-semibold text-on-surface-variant hover:bg-surface-container transition cursor-pointer disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="btn-gradient-primary px-5 py-2 rounded-full text-xs font-bold text-white shadow-sm cursor-pointer"
+                  disabled={isCreatingStore}
+                  className="btn-gradient-primary px-5 py-2 rounded-full text-xs font-bold text-white shadow-sm cursor-pointer disabled:opacity-50"
                 >
-                  Save Store
+                  {isCreatingStore ? "Saving..." : "Save Store"}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Strict Delete Business Confirmation Modal */}
+      {businessToDelete && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isDeletingBusiness) {
+              setBusinessToDelete(null);
+              setDeleteConfirmName("");
+            }
+          }}
+          className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+        >
+          <div className="bg-white dark:bg-[#18181b] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-rose-500/30 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/15 text-rose-500 flex items-center justify-center shrink-0">
+                  <AlertTriangle size={20} />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-on-surface">Delete Business</h3>
+                  <p className="text-xs text-on-surface-variant">Irreversible destructive action</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isDeletingBusiness}
+                onClick={() => {
+                  setBusinessToDelete(null);
+                  setDeleteConfirmName("");
+                }}
+                className="p-1 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs sm:text-sm text-rose-700 dark:text-rose-300 space-y-1.5 font-medium">
+              <p className="font-bold">
+                Warning: By proceeding, you will lose all credentials, credits, and history.
+              </p>
+              <p>Please ask an admin first before deleting this business.</p>
+            </div>
+
+            <div className="space-y-2 text-xs sm:text-sm">
+              <label className="block font-semibold text-on-surface">
+                Type{" "}
+                <span className="font-mono font-bold text-rose-600 dark:text-rose-400 select-all">
+                  {businessToDelete.name}
+                </span>{" "}
+                to confirm:
+              </label>
+              <input
+                type="text"
+                value={deleteConfirmName}
+                onChange={(e) => setDeleteConfirmName(e.target.value)}
+                placeholder={businessToDelete.name}
+                className="w-full px-3.5 py-2 rounded-xl bg-surface-container-low border border-outline-variant/30 text-on-surface font-semibold focus:outline-none focus:border-rose-500"
+              />
+            </div>
+
+            <div className="pt-2 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isDeletingBusiness}
+                onClick={() => {
+                  setBusinessToDelete(null);
+                  setDeleteConfirmName("");
+                }}
+                className="px-4 py-2 rounded-full text-xs font-semibold text-on-surface-variant hover:bg-surface-container transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleteConfirmName !== businessToDelete.name || isDeletingBusiness}
+                onClick={async () => {
+                  setIsDeletingBusiness(true);
+                  try {
+                    await api.businesses.delete(businessToDelete.id);
+                    if (
+                      typeof window !== "undefined" &&
+                      localStorage.getItem("dialyra_active_business_id") === businessToDelete.id
+                    ) {
+                      localStorage.removeItem("dialyra_active_business_id");
+                    }
+                    showToast(`Business "${businessToDelete.name}" deleted`, "success");
+                    setBusinessToDelete(null);
+                    setDeleteConfirmName("");
+                    await refreshWorkspace();
+                  } catch (err: any) {
+                    showToast(err?.message || "Failed to delete business", "error");
+                  } finally {
+                    setIsDeletingBusiness(false);
+                  }
+                }}
+                className="px-5 py-2 rounded-full bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold shadow-sm transition cursor-pointer"
+              >
+                {isDeletingBusiness ? "Deleting..." : "Permanently Delete"}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { useBusiness } from "@/context/BusinessContext";
-import { mockAudioAssets, AudioAsset } from "@/mock/mockData";
+import { api, AudioAsset, getAccessToken, getActiveBusinessId } from "@/services/api";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import {
   Volume2,
@@ -22,27 +22,33 @@ export default function AudioLibraryPage() {
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [assetToDelete, setAssetToDelete] = useState<AudioAsset | null>(null);
   const [newFileName, setNewFileName] = useState("");
   const [newCategory, setNewCategory] = useState<"ivr_prompt" | "hold_music" | "voicemail">("ivr_prompt");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const blobUrlRef = useRef<string | null>(null);
 
-  // Close modals on focus loss or Escape
+  // Close modals on Escape and cleanup audio on unmount
   React.useEffect(() => {
-    const handleBlur = () => {
-      setUploadModalOpen(false);
-      setAssetToDelete(null);
-    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setUploadModalOpen(false);
         setAssetToDelete(null);
       }
     };
-    window.addEventListener("blur", handleBlur);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.removeEventListener("blur", handleBlur);
       window.removeEventListener("keydown", handleKeyDown);
+      if (audioElRef.current) {
+        audioElRef.current.pause();
+        audioElRef.current = null;
+      }
+      if (blobUrlRef.current) {
+        URL.revokeObjectURL(blobUrlRef.current);
+        blobUrlRef.current = null;
+      }
     };
   }, []);
 
@@ -51,43 +57,118 @@ export default function AudioLibraryPage() {
     return a.category === categoryFilter;
   });
 
-  const togglePlayback = (id: string) => {
+  const fetchAuthenticatedBlob = async (id: string): Promise<Blob> => {
+    const token = getAccessToken();
+    const bizId = getActiveBusinessId();
+    const headers: Record<string, string> = {};
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    if (bizId) headers["X-Business-ID"] = bizId;
+    const res = await fetch(api.audio.getStreamUrl(id), { headers });
+    if (!res.ok) {
+      throw new Error(`Audio stream unavailable (HTTP ${res.status})`);
+    }
+    return await res.blob();
+  };
+
+  const togglePlayback = async (id: string) => {
     if (playingId === id) {
+      if (audioElRef.current) {
+        audioElRef.current.pause();
+      }
       setPlayingId(null);
-    } else {
+      return;
+    }
+
+    try {
+      if (audioElRef.current) {
+        audioElRef.current.pause();
+      }
+      if (blobUrlRef.current) {
+        URL.revokeObjectURL(blobUrlRef.current);
+        blobUrlRef.current = null;
+      }
       setPlayingId(id);
-      showToast(`Playing audio prompt`, "info");
+      const blob = await fetchAuthenticatedBlob(id);
+      const url = URL.createObjectURL(blob);
+      blobUrlRef.current = url;
+      const audio = new Audio(url);
+      audioElRef.current = audio;
+      audio.onended = () => setPlayingId(null);
+      audio.onerror = () => {
+        setPlayingId(null);
+        showToast("Browser could not decode audio format", "error");
+      };
+      await audio.play();
+    } catch (err: any) {
+      setPlayingId(null);
+      showToast(err?.message || "Failed to stream audio asset", "error");
     }
   };
 
-  const handleDownload = (name: string) => {
-    showToast(`Downloading "${name}"`, "info");
+  const handleDownload = async (id: string, name: string) => {
+    try {
+      const blob = await fetchAuthenticatedBlob(id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name || `audio_${id}.wav`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`Downloading "${name}"`, "success");
+    } catch (err: any) {
+      showToast(err?.message || `Failed to download "${name}"`, "error");
+    }
   };
 
-  const handleDelete = (id: string, name: string) => {
+  const handleDelete = (id: string) => {
+    if (playingId === id && audioElRef.current) {
+      audioElRef.current.pause();
+      setPlayingId(null);
+    }
     deleteAudioAsset(id);
   };
 
-  const handleUploadSubmit = (e: React.FormEvent) => {
+  const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newFileName.trim()) return;
-    const finalName =
-      newFileName.endsWith(".wav") || newFileName.endsWith(".mp3")
-        ? newFileName
-        : `${newFileName}.wav`;
-
-    addAudioAsset({
-      name: finalName,
-      category: newCategory,
-      durationSec: 15,
-      fileSizeBytes: 240000,
-      fileSizeFormatted: "240 KB",
-      referencedByFlows: ["Order Confirmation Flow"],
-      url: "https://actions.google.com/sounds/v1/emergency/beeper_emergency_call.ogg",
-      codec: "PCM Audio",
-    });
-    setUploadModalOpen(false);
-    setNewFileName("");
+    if (!selectedFile) {
+      showToast("Please select a WAV, MP3, OGG, M4A, or WEBM file to upload.", "error");
+      return;
+    }
+    const label = newFileName.trim() || selectedFile.name;
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append("name", label);
+      formData.append("category", newCategory);
+      formData.append("file", selectedFile);
+      const created = await api.audio.upload(formData);
+      const sizeBytes = Number(created.file_size ?? created.fileSizeBytes ?? selectedFile.size);
+      const formattedSize =
+        sizeBytes >= 1024 * 1024
+          ? `${(sizeBytes / (1024 * 1024)).toFixed(2)} MB`
+          : `${Math.max(1, Math.round(sizeBytes / 1024))} KB`;
+      addAudioAsset({
+        id: String(created.id),
+        name: created.name || label,
+        category: (created.category || newCategory) as AudioAsset["category"],
+        durationSec: Number(created.durationSec ?? created.duration ?? 0),
+        fileSizeBytes: sizeBytes,
+        fileSizeFormatted: created.fileSizeFormatted || formattedSize,
+        url: created.url || api.audio.getStreamUrl(created.id),
+        codec: created.codec || (selectedFile.name.split(".").pop()?.toUpperCase() || "WAV"),
+        createdAt: (created.createdAt || new Date().toISOString()).split("T")[0],
+      });
+      showToast(`Uploaded "${created.name || label}"`, "success");
+      setUploadModalOpen(false);
+      setNewFileName("");
+      setSelectedFile(null);
+    } catch (err: any) {
+      showToast(err?.message || "Audio upload failed.", "error");
+    } finally {
+      setUploading(false);
+    }
   };
 
   return (
@@ -124,10 +205,15 @@ export default function AudioLibraryPage() {
           </div>
           <div className="mt-1 z-10 flex items-baseline justify-between">
             <div className="text-xl sm:text-2xl font-bold text-gray-950 dark:text-zinc-50 tracking-tight">
-              14.8 MB
+              {(() => {
+                const totalBytes = audioAssets.reduce((sum, a) => sum + (a.fileSizeBytes || 0), 0);
+                if (totalBytes === 0) return "0 KB";
+                if (totalBytes < 1024 * 1024) return `${(totalBytes / 1024).toFixed(1)} KB`;
+                return `${(totalBytes / (1024 * 1024)).toFixed(1)} MB`;
+              })()}
             </div>
             <span className="font-mono text-[10px] sm:text-[11px] font-semibold bg-[#9a55ff]/10 dark:bg-[#9a55ff]/20 text-[#9a55ff] px-2 py-0.5 rounded-full border border-[#9a55ff]/20">
-              15% Used
+              {audioAssets.length} {audioAssets.length === 1 ? "file" : "files"}
             </span>
           </div>
         </div>
@@ -238,19 +324,21 @@ export default function AudioLibraryPage() {
                     </div>
                   </td>
                   <td className="py-4 px-5 text-right">
-                    <div className="flex items-center justify-end gap-1.5">
+                    <div className="inline-flex items-center gap-1.5">
                       <button
-                        onClick={() => handleDownload(item.name)}
-                        className="p-2 rounded-full text-on-surface-variant hover:text-[#9a55ff] hover:bg-purple-500/10 transition-colors cursor-pointer"
+                        onClick={() => handleDownload(item.id, item.name)}
+                        className="p-1.5 rounded-lg text-on-surface-variant hover:text-[#9a55ff] hover:bg-surface-container transition cursor-pointer"
                         title="Download"
+                        aria-label="Download Audio"
                         type="button"
                       >
                         <Download size={15} />
                       </button>
                       <button
                         onClick={() => setAssetToDelete(item)}
-                        className="p-2 rounded-full text-on-surface-variant hover:text-rose-600 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                        className="p-1.5 rounded-lg text-on-surface-variant hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
                         title="Delete"
+                        aria-label="Delete Audio"
                         type="button"
                       >
                         <Trash2 size={15} />
@@ -317,25 +405,48 @@ export default function AudioLibraryPage() {
                 </select>
               </div>
 
-              <div className="p-6 border-2 border-dashed border-outline-variant rounded-xl text-center flex flex-col items-center justify-center gap-2 bg-surface-container-low/50">
+              <label className="p-6 border-2 border-dashed border-outline-variant rounded-xl text-center flex flex-col items-center justify-center gap-2 bg-surface-container-low/50 cursor-pointer hover:border-[#9a55ff]/60 transition-colors">
+                <input
+                  type="file"
+                  accept="audio/*,.wav,.mp3,.ogg,.m4a,.webm"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] || null;
+                    setSelectedFile(file);
+                    if (file && !newFileName.trim()) {
+                      setNewFileName(file.name);
+                    }
+                  }}
+                />
                 <CloudUpload size={28} className="text-[#9a55ff]" />
-                <span className="font-semibold text-on-surface">Drag and drop audio file here</span>
-                <span className="text-xs text-on-surface-variant">Supports 16-bit 8kHz Mono WAV or MP3</span>
-              </div>
+                <span className="font-semibold text-on-surface">
+                  {selectedFile ? selectedFile.name : "Click to select an audio file"}
+                </span>
+                <span className="text-xs text-on-surface-variant">
+                  {selectedFile
+                    ? `${Math.max(1, Math.round(selectedFile.size / 1024))} KB ready to upload`
+                    : "Supports WAV, MP3, OGG, M4A, WEBM (max 20 MB)"}
+                </span>
+              </label>
 
               <div className="pt-2 flex justify-end gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setUploadModalOpen(false)}
-                  className="px-4 py-2 rounded-full border border-outline-variant/30 text-on-surface hover:bg-surface-container font-semibold text-xs cursor-pointer"
+                  disabled={uploading}
+                  onClick={() => {
+                    setUploadModalOpen(false);
+                    setSelectedFile(null);
+                  }}
+                  className="px-4 py-2 rounded-full border border-outline-variant/30 text-on-surface hover:bg-surface-container font-semibold text-xs cursor-pointer disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="btn-gradient-primary text-white font-bold text-xs px-5 py-2 rounded-full shadow-md hover:shadow-lg transition cursor-pointer"
+                  disabled={uploading || !selectedFile}
+                  className="btn-gradient-primary text-white font-bold text-xs px-5 py-2 rounded-full shadow-md hover:shadow-lg transition cursor-pointer disabled:opacity-50"
                 >
-                  Upload File
+                  {uploading ? "Uploading..." : "Upload File"}
                 </button>
               </div>
             </form>
@@ -349,7 +460,7 @@ export default function AudioLibraryPage() {
         onClose={() => setAssetToDelete(null)}
         onConfirm={() => {
           if (assetToDelete) {
-            handleDelete(assetToDelete.id, assetToDelete.name);
+            handleDelete(assetToDelete.id);
             setAssetToDelete(null);
           }
         }}
