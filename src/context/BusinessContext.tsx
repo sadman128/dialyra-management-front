@@ -62,6 +62,7 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [accountBalance, setAccountBalance] = useState<number>(0);
+  const [defaultFlowIdFromSettings, setDefaultFlowIdFromSettings] = useState<number | null>(null);
   const [businesses, setBusinesses] = useState<BusinessStore[]>([]);
   const [activeBusinessId, setActiveBusinessIdState] = useState<string>("");
   const [allCalls, setAllCalls] = useState<CallRecord[]>([]);
@@ -80,16 +81,24 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
 
   const loadBusinessScopedData = useCallback(async () => {
     const seq = ++loadSeqRef.current;
-    const [creditsRes, flowsRes, productsRes, callsRes, audioRes] =
+    const [creditsRes, flowsRes, productsRes, callsRes, audioRes, settingsRes] =
       await Promise.allSettled([
         api.billing.getMyCredits(),
         api.flows.list(),
         api.products.list(),
         api.calls.list({ limit: 7 }),
         api.audio.list(),
+        api.settings.get(),
       ]);
 
     if (seq !== loadSeqRef.current) return;
+
+    if (settingsRes.status === "fulfilled" && settingsRes.value) {
+      const s = settingsRes.value;
+      if (s.default_flow_id !== undefined && s.default_flow_id !== null) {
+        setDefaultFlowIdFromSettings(Number(s.default_flow_id));
+      }
+    }
 
     if (creditsRes.status === "fulfilled" && creditsRes.value) {
       const bal = Number(creditsRes.value.balance);
@@ -159,19 +168,17 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
           allowedIds.length > 0
             ? allList.filter((b) => allowedIds.includes(String(b.id)))
             : allList;
-        const list = scopedList.length > 0 ? scopedList : allList;
+        const list = [...(scopedList.length > 0 ? scopedList : allList)].sort((a: any, b: any) => {
+          const aInactive = String(a.status || "active").toLowerCase() === "inactive" ? 1 : 0;
+          const bInactive = String(b.status || "active").toLowerCase() === "inactive" ? 1 : 0;
+          if (aInactive !== bInactive) return aInactive - bInactive;
+          return Number(a.id) - Number(b.id);
+        });
         setBusinesses(list);
 
-        const storedBizId = getActiveBusinessId();
-        const isStoredValid =
-          storedBizId &&
-          list.some((b) => b.id === storedBizId) &&
-          (allowedIds.length === 0 || allowedIds.includes(storedBizId));
-
-        const chosen =
-          (isStoredValid ? list.find((b) => b.id === storedBizId) : undefined) ||
-          (serverActiveId ? list.find((b) => b.id === serverActiveId) : undefined) ||
-          list[0];
+        const isBizActive = (b: any) =>
+          String(b?.status || "active").toLowerCase() === "active" && !b?.deleted_at;
+        const chosen = list.find((b) => isBizActive(b)) || list[0];
 
         if (chosen) {
           setActiveBusinessIdState(chosen.id);
@@ -237,10 +244,11 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
 
   const calls = allCalls;
   const businessFlows = flows;
+  const effectiveDefaultFlowId = defaultFlowIdFromSettings ?? activeBusiness.default_flow_id;
   const defaultFlow =
-    businessFlows.find((f) => String(f.id) === String(activeBusiness.default_flow_id)) ||
+    businessFlows.find((f) => String(f.id) === String(effectiveDefaultFlowId)) ||
     businessFlows.find((f) => f.isDefault) ||
-    businessFlows[0];
+    null;
   const products = allProducts;
 
   const setActiveBusinessId = (id: string) => {
@@ -398,7 +406,6 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
             : b
         )
       );
-      await loadBusinessScopedData();
       showToast("Settings updated successfully", "success");
     } catch (err: any) {
       showToast(err?.message || "Failed to update settings.", "error");

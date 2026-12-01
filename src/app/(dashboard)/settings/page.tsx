@@ -616,30 +616,32 @@ export default function SettingsPage() {
         callback_secret: callbackSecret || undefined,
       });
 
-      const schedRes = await api.settings.updateSchedules(
-        callingSchedules.map((s) => ({
-          id: s.id,
-          name: s.name,
-          start_time: s.startTime,
-          end_time: s.endTime,
-          active_days: s.days,
-          is_active: s.enabled,
-        }))
-      );
-      if (schedRes?.calling_schedules) {
-        const persistedSchedules: CallingSchedule[] = schedRes.calling_schedules.map((sc) => ({
-          id: String(sc.id ?? `sched-${Math.random()}`),
-          name: sc.name,
-          days: sc.active_days || [],
-          startTime: (sc.start_time || "09:00").substring(0, 5),
-          endTime: (sc.end_time || "21:00").substring(0, 5),
-          enabled: sc.is_active !== false,
-        }));
-        setCallingSchedules(persistedSchedules);
-        setSavedSchedules(persistedSchedules);
+      if (activeTab === "hours") {
+        const schedRes = await api.settings.updateSchedules(
+          callingSchedules.map((s) => ({
+            id: s.id,
+            name: s.name,
+            start_time: s.startTime,
+            end_time: s.endTime,
+            active_days: s.days,
+            is_active: s.enabled,
+          }))
+        );
+        if (schedRes?.calling_schedules) {
+          const persistedSchedules: CallingSchedule[] = schedRes.calling_schedules.map((sc) => ({
+            id: String(sc.id ?? `sched-${Math.random()}`),
+            name: sc.name,
+            days: sc.active_days || [],
+            startTime: (sc.start_time || "09:00").substring(0, 5),
+            endTime: (sc.end_time || "21:00").substring(0, 5),
+            enabled: sc.is_active !== false,
+          }));
+          setCallingSchedules(persistedSchedules);
+          setSavedSchedules(persistedSchedules);
+        }
       }
 
-      if (profileForm.ownerName.trim() || profileForm.email.trim()) {
+      if (activeTab === "profile" && (profileForm.ownerName.trim() || profileForm.email.trim())) {
         await api.settings.updateProfile({
           full_name: profileForm.ownerName.trim() || undefined,
           email: profileForm.email.trim() || undefined,
@@ -648,7 +650,9 @@ export default function SettingsPage() {
 
       setLiveWebhookUrl("");
       setHasChanges(false);
-      showToast("Settings saved", "success");
+      if (activeTab === "hours") {
+        showToast("Schedule saved", "success");
+      }
     } catch (err: any) {
       showToast(err?.message || "Failed to save settings", "error");
     } finally {
@@ -940,23 +944,6 @@ export default function SettingsPage() {
                   />
                 </div>
               </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-on-surface mb-1">
-                  SIP Prefix
-                </label>
-                <input
-                  type="text"
-                  maxLength={5}
-                  value={profileForm.sipLoginPrefix}
-                  onChange={(e) => {
-                    setProfileForm({ ...profileForm, sipLoginPrefix: e.target.value });
-                    setHasChanges(true);
-                  }}
-                  placeholder="0001"
-                  className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-mono text-xs font-bold text-on-surface focus:outline-none focus:border-[#9a55ff]"
-                />
-              </div>
             </div>
           </div>
 
@@ -1107,6 +1094,23 @@ export default function SettingsPage() {
                   </button>
                 </div>
 
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface mb-1">
+                    SIP Prefix
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={5}
+                    value={profileForm.sipLoginPrefix}
+                    onChange={(e) => {
+                      setProfileForm({ ...profileForm, sipLoginPrefix: e.target.value });
+                      setHasChanges(true);
+                    }}
+                    placeholder="None (optional)"
+                    className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-mono text-xs font-bold text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                  />
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div>
                     <label className="block text-xs font-semibold text-on-surface mb-1">
@@ -1114,14 +1118,23 @@ export default function SettingsPage() {
                     </label>
                     <div className="relative">
                       <select
-                        value={defaultFlowId}
+                        value={
+                          businessFlows.some(
+                            (flow: any) => flow.status === "published" && String(flow.id) === String(defaultFlowId)
+                          )
+                            ? defaultFlowId
+                            : ""
+                        }
                         onChange={(e) => {
                           setDefaultFlowId(e.target.value);
                           setHasChanges(true);
                         }}
                         className="w-full appearance-none px-3.5 py-2 pr-8 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] cursor-pointer"
                       >
-                        {businessFlows.map((flow) => (
+                        <option value="" disabled>
+                          Select a published flow...
+                        </option>
+                        {businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
                           <option key={flow.id} value={flow.id}>
                             {flow.name}
                           </option>
@@ -1948,7 +1961,7 @@ export default function SettingsPage() {
                 onChange={(e) => setTestCallFlowId(e.target.value)}
                 className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
               >
-                {businessFlows.map((flow) => (
+                {businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
                   <option key={flow.id} value={flow.id}>
                     {flow.name}
                   </option>

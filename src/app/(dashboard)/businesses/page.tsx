@@ -81,14 +81,22 @@ export default function BusinessesPage() {
   const [newStoreName, setNewStoreName] = useState("");
   const [newStoreDomain, setNewStoreDomain] = useState("");
   const [newStoreEmail, setNewStoreEmail] = useState("");
-  const [newStoreCountry, setNewStoreCountry] = useState("+880");
+  const [newStoreCountry, setNewStoreCountry] = useState("+88");
   const [newStorePhone, setNewStorePhone] = useState("");
   const [newStoreTimezone, setNewStoreTimezone] = useState("Asia/Dhaka");
   const [newStoreTrigger, setNewStoreTrigger] = useState<"instant" | "manual">("instant");
   const [newStoreFallback, setNewStoreFallback] = useState(false);
   const [newStorePrefix, setNewStorePrefix] = useState("");
 
-  const filteredBusinesses = businesses.filter((b) => {
+  const [showInactiveBusinesses, setShowInactiveBusinesses] = useState(false);
+  const isBusinessInactive = (b: any) => {
+    const s = String(b?.status || "active").toLowerCase();
+    return s !== "active" || Boolean(b?.deleted_at) || b?.is_active === false || b?.is_active === 0;
+  };
+  const activeBusinesses = businesses.filter((b) => !isBusinessInactive(b));
+  const inactiveBusinesses = businesses.filter((b) => isBusinessInactive(b));
+
+  const filteredBusinesses = activeBusinesses.filter((b) => {
     return (
       b.name.toLowerCase().includes(filterQuery.toLowerCase()) ||
       b.domain.toLowerCase().includes(filterQuery.toLowerCase())
@@ -109,6 +117,10 @@ export default function BusinessesPage() {
   const handleCreateStore = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isCreatingStore || !newStoreName.trim()) return;
+    if (newStorePhone.trim() && newStorePhone.trim().length !== 11) {
+      showToast("Phone number must be exactly 11 digits.", "error");
+      return;
+    }
     setIsCreatingStore(true);
     const fullPhone = newStorePhone.trim() ? `${newStoreCountry}${newStorePhone.trim()}` : newStoreCountry;
     try {
@@ -118,15 +130,14 @@ export default function BusinessesPage() {
         email: newStoreEmail.trim() || undefined,
         phone: fullPhone,
         timezone: newStoreTimezone,
-        allow_global_sip_fallback: newStoreFallback,
-        sip_login_prefix: newStorePrefix.trim() || undefined,
+        allow_global_sip_fallback: false,
       });
       await refreshWorkspace();
       if (created?.id) {
         setActiveBusinessId(String(created.id));
         await api.settings
           .update({
-            instant_call: newStoreTrigger === "instant",
+            call_enabled: newStoreTrigger === "instant",
             default_country_code: newStoreCountry,
           })
           .catch(() => {});
@@ -136,7 +147,7 @@ export default function BusinessesPage() {
       setNewStoreName("");
       setNewStoreDomain("");
       setNewStoreEmail("");
-      setNewStoreCountry("+880");
+      setNewStoreCountry("+88");
       setNewStorePhone("");
       setNewStoreFallback(false);
       setNewStorePrefix("");
@@ -158,10 +169,6 @@ export default function BusinessesPage() {
             </span>
             Businesses
           </h1>
-          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface">
-            <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
-            {businesses.length} Active
-          </span>
         </div>
 
         {/* Search & Create Button */}
@@ -189,7 +196,7 @@ export default function BusinessesPage() {
 
       {/* 2. Signature Metric Cards (Pure White Light, Dark Grey #141417, Purple Watermark) */}
       <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-3 [&>*:last-child]:col-span-2 md:[&>*:last-child]:col-span-1">
-        <div className="card-img-holder bg-white dark:bg-[#141417] text-gray-950 dark:text-zinc-100 rounded-lg py-2.5 px-3 sm:py-3 sm:px-3.5 border border-gray-200/90 dark:border-zinc-800/80 shadow-xs flex flex-col justify-between transition-transform hover:-translate-y-0.5">
+        <div className="card-img-holder bg-white dark:bg-[#141417] text-gray-950 dark:text-zinc-100 rounded-xl py-3 px-4 border border-gray-200/80 dark:border-zinc-800/80 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between mb-1">
             <span className="text-xs font-semibold text-gray-600 dark:text-zinc-400">
               Businesses
@@ -200,12 +207,12 @@ export default function BusinessesPage() {
           </div>
           <div className="my-0.5">
             <span className="text-xl sm:text-2xl font-bold text-gray-950 dark:text-zinc-50 tracking-tight">
-              {businesses.length}
+              {activeBusinesses.length}
             </span>
           </div>
         </div>
 
-        <div className="card-img-holder bg-white dark:bg-[#141417] text-gray-950 dark:text-zinc-100 rounded-lg py-2.5 px-3 sm:py-3 sm:px-3.5 border border-gray-200/90 dark:border-zinc-800/80 shadow-xs flex flex-col justify-between transition-transform hover:-translate-y-0.5">
+        <div className="card-img-holder bg-white dark:bg-[#141417] text-gray-950 dark:text-zinc-100 rounded-xl py-3 px-4 border border-gray-200/80 dark:border-zinc-800/80 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between mb-1">
             <span className="text-xs font-semibold text-gray-600 dark:text-zinc-400">
               Account balance
@@ -221,7 +228,7 @@ export default function BusinessesPage() {
           </div>
         </div>
 
-        <div className="card-img-holder bg-white dark:bg-[#141417] text-gray-950 dark:text-zinc-100 rounded-lg py-2.5 px-3 sm:py-3 sm:px-3.5 border border-gray-200/90 dark:border-zinc-800/80 shadow-xs flex flex-col justify-between transition-transform hover:-translate-y-0.5">
+        <div className="card-img-holder bg-white dark:bg-[#141417] text-gray-950 dark:text-zinc-100 rounded-xl py-3 px-4 border border-gray-200/80 dark:border-zinc-800/80 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between mb-1">
             <span className="text-xs font-semibold text-gray-600 dark:text-zinc-400">
               Calls today
@@ -258,7 +265,7 @@ export default function BusinessesPage() {
             <thead>
               <tr className="bg-surface-container-low/80 border-b border-outline-variant/20 text-on-surface-variant text-xs font-semibold">
                 <th className="py-3 px-5">Business name &amp; UUID</th>
-                <th className="py-3 px-5">Domain &amp; routing</th>
+                <th className="py-3 px-5">Slug &amp; routing</th>
                 <th className="py-3 px-5">SIP controls</th>
                 <th className="py-3 px-5">Flows</th>
                 <th className="py-3 px-5">Default flow</th>
@@ -268,7 +275,9 @@ export default function BusinessesPage() {
             <tbody className="divide-y divide-outline-variant/15 text-xs sm:text-sm text-on-surface">
               {filteredBusinesses.map((biz) => {
                 const isActive = biz.id === activeBusiness.id;
-                const flowCount = biz.flow_count ?? (isActive ? businessFlows.length : 1);
+                const flowCount =
+                  biz.flow_count ??
+                  (isActive ? businessFlows.filter((f: any) => f.status === "published").length : 0);
                 const defaultFlowName =
                   biz.default_flow_name ||
                   (isActive ? defaultFlow?.name : biz.boundFlowName) ||
@@ -298,37 +307,18 @@ export default function BusinessesPage() {
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-1.5 mt-0.5">
-                            <span className="text-[11px] font-mono text-on-surface-variant/70 truncate max-w-[150px]">
-                              {biz.uuid}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(biz.uuid, `uuid-${biz.id}`)}
-                              className="text-on-surface-variant hover:text-[#9a55ff] transition"
-                              title="Copy UUID"
-                            >
-                              <Copy size={11} />
-                            </button>
-                          </div>
                         </div>
                       </div>
                     </td>
 
-                    {/* 2. Business Domain & Routing */}
+                    {/* 2. Business Slug & Routing */}
                     <td className="py-3.5 px-5">
                       <div className="flex flex-col gap-1">
-                        <a
-                          href={`https://${biz.domain}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 font-mono text-xs sm:text-sm text-[#9a55ff] hover:text-[#b66dff] hover:underline font-semibold transition-colors"
-                        >
-                          <span>{biz.domain}</span>
-                          <ExternalLink size={12} className="shrink-0" />
-                        </a>
+                        <span className="font-mono text-xs sm:text-sm text-[#9a55ff] font-semibold">
+                          {(biz as any).slug || "—"}
+                        </span>
                         <div className="flex flex-wrap items-center gap-2 text-[11px] text-on-surface-variant font-medium">
-                          <span>{biz.triggerMode === "instant" ? "Instant auto-call" : "Manual batch"} / {biz.timezone}</span>
+                          <span>{biz.triggerMode === "instant" ? "Auto-call on" : "Auto-call off"} / {biz.timezone}</span>
                           {biz.phone && (
                             <>
                               <span className="text-on-surface-variant/30">/</span>
@@ -424,6 +414,60 @@ export default function BusinessesPage() {
         </div>
       </div>
 
+      {/* Inactive Businesses Toggle & Table */}
+      <div className="space-y-3">
+        <button
+          type="button"
+          onClick={() => setShowInactiveBusinesses((prev) => !prev)}
+          className="text-xs font-semibold text-on-surface-variant hover:text-on-surface hover:underline underline-offset-4 transition-colors cursor-pointer"
+        >
+          <span>
+            {showInactiveBusinesses
+              ? `Hide Inactive Businesses (${inactiveBusinesses.length})`
+              : `Show Inactive Businesses (${inactiveBusinesses.length})`}
+          </span>
+        </button>
+
+        {showInactiveBusinesses && (
+          <div className="bg-white dark:bg-[#121215] rounded-2xl border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm overflow-hidden">
+            <div className="px-5 py-3 border-b border-outline-variant/20 bg-surface-container-low/50">
+              <h2 className="text-sm font-bold text-on-surface">
+                Inactive Businesses ({inactiveBusinesses.length})
+              </h2>
+            </div>
+            {inactiveBusinesses.length === 0 ? (
+              <p className="px-5 py-4 text-xs text-on-surface-variant">No inactive businesses found.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse" style={{ minWidth: "560px" }}>
+                  <thead>
+                    <tr className="bg-surface-container-low/80 text-on-surface-variant text-xs font-semibold border-b border-outline-variant/20">
+                      <th className="px-5 py-3">Business Name</th>
+                      <th className="px-5 py-3">Slug</th>
+                      <th className="px-5 py-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-outline-variant/15 text-sm text-on-surface">
+                    {inactiveBusinesses.map((biz) => (
+                      <tr key={biz.id} className="hover:bg-surface-container-low/40 transition-colors">
+                        <td className="px-5 py-3 font-bold text-on-surface">{biz.name}</td>
+                        <td className="px-5 py-3 font-mono text-xs text-on-surface-variant">{(biz as any).slug || "—"}</td>
+                        <td className="px-5 py-3">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface">
+                            <span className="w-2 h-2 rounded-full bg-zinc-400" aria-hidden="true" />
+                            <span>Inactive</span>
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Create Store Modal */}
       {createModalOpen && (
         <div
@@ -432,7 +476,7 @@ export default function BusinessesPage() {
           }}
           className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
         >
-          <div className="bg-white dark:bg-[#18181b] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-outline-variant/30 dark:border-zinc-800 space-y-4">
+          <div className="bg-white dark:bg-[#18181b] rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-outline-variant/30 dark:border-zinc-800 space-y-4">
             <div className="flex items-center justify-between border-b border-outline-variant/20 pb-3">
               <h3 className="text-lg font-bold text-on-surface">
                 Create Store / Business
@@ -499,11 +543,14 @@ export default function BusinessesPage() {
                         className="bg-transparent pl-3 pr-7 py-2 text-xs sm:text-sm font-semibold text-on-surface focus:outline-none appearance-none cursor-pointer"
                         aria-label="Select country code"
                       >
-                        {COUNTRY_CODES.map((c) => (
-                          <option key={c.code} value={c.code} className="bg-white dark:bg-[#18181b] text-on-surface">
-                            {c.label}
-                          </option>
-                        ))}
+                        {COUNTRY_CODES.map((c) => {
+                          const opt = c.code === "+880" ? { code: "+88", label: "BD (+88)" } : c;
+                          return (
+                            <option key={opt.code} value={opt.code} className="bg-white dark:bg-[#18181b] text-on-surface">
+                              {opt.label}
+                            </option>
+                          );
+                        })}
                       </select>
                       <ChevronDown
                         size={13}
@@ -512,8 +559,9 @@ export default function BusinessesPage() {
                     </div>
                     <input
                       type="tel"
+                      maxLength={11}
                       value={newStorePhone}
-                      onChange={(e) => setNewStorePhone(e.target.value.replace(/[^\d\s-]/g, ""))}
+                      onChange={(e) => setNewStorePhone(e.target.value.replace(/\D/g, "").slice(0, 11))}
                       placeholder="01711223344"
                       className="w-full bg-transparent px-3 py-2 text-xs sm:text-sm text-on-surface font-mono placeholder:text-on-surface-variant/50 focus:outline-none"
                     />
@@ -544,41 +592,9 @@ export default function BusinessesPage() {
                   onChange={(e) => setNewStoreTrigger(e.target.value as "instant" | "manual")}
                   className="w-full bg-surface-container-low px-3.5 py-2 rounded-xl text-xs sm:text-sm border border-outline-variant/30 focus:outline-none focus:border-[#9a55ff]"
                 >
-                  <option value="instant">Instant automatic call on order ingestion</option>
-                  <option value="manual">Manual batch / approval mode</option>
+                  <option value="instant">Auto call ON (queue new orders automatically)</option>
+                  <option value="manual">Auto call OFF (manual call only)</option>
                 </select>
-              </div>
-
-              {/* v3 SIP Rollout Controls */}
-              <div className="p-3 rounded-xl bg-surface-container-low/80 border border-outline-variant/30 space-y-2">
-                <span className="text-xs font-semibold text-[#9a55ff] block">
-                  Dialyra v3 telephony settings
-                </span>
-                <label className="flex items-center gap-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={newStoreFallback}
-                    onChange={(e) => setNewStoreFallback(e.target.checked)}
-                    className="w-4 h-4 rounded text-[#9a55ff] focus:ring-[#9a55ff]/30 cursor-pointer"
-                  />
-                  <span className="text-xs font-medium text-on-surface">
-                    Allow Global SIP Trunk Fallback (<code>allow_global_sip_fallback</code>)
-                  </span>
-                </label>
-                <div className="pt-1">
-                  <label className="block text-[11px] font-bold text-on-surface-variant mb-1">
-                    SIP Extension Login Prefix (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={5}
-                    value={newStorePrefix}
-                    onChange={(e) => setNewStorePrefix(e.target.value)}
-                    placeholder="e.g. 0003"
-                    className="w-full bg-surface-container-low px-3 py-1.5 rounded-lg text-xs font-mono border border-outline-variant/30 focus:outline-none focus:border-[#9a55ff]"
-                  />
-                  <span className="text-[10px] text-on-surface-variant">Used to scope agent softphones (e.g. 0003101).</span>
-                </div>
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2.5">

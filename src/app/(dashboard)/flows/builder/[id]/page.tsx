@@ -828,38 +828,42 @@ export default function FlowBuilderPage() {
   const [isValidating, setIsValidating] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
 
-  // Hydrate existing flow from backend or local draft
+  // Explicit Nodes & Edges Graph State (matches Main Engine /flows/:id/nodes & /edges)
+  const [showGraphEditor, setShowGraphEditor] = useState(false);
+  const [graphNodes, setGraphNodes] = useState<Array<{
+    node_key: string;
+    node_type: "play_audio" | "gather_input" | "set_variable" | "transfer_call" | "hangup";
+    name: string;
+    is_start: boolean;
+    configText: string;
+  }>>([]);
+  const [graphEdges, setGraphEdges] = useState<Array<{
+    source_key: string;
+    target_key: string;
+    condition_type: "always" | "dtmf" | "invalid_input" | "timeout" | "transfer_connected" | "transfer_failed" | "transfer_timeout";
+    condition_value: string;
+    priority: number;
+  }>>([]);
+
+  // Hydrate existing flow from backend
   useEffect(() => {
     let cancelled = false;
     const loadFlow = async () => {
-      if (typeof window !== "undefined") {
-        try {
-          const rawDraft = localStorage.getItem(draftStorageKey);
-          if (rawDraft) {
-            const parsed = JSON.parse(rawDraft);
-            if (!cancelled && parsed) {
-              if (parsed.flowName) setFlowName(parsed.flowName);
-              if (parsed.flowDescription !== undefined) setFlowDescription(parsed.flowDescription);
-              if (Array.isArray(parsed.menus) && parsed.menus.length > 0) {
-                setMenus(parsed.menus);
-                setActiveMenuId(parsed.menus[0].id);
-              }
-            }
-          }
-        } catch {
-          // ignore malformed draft JSON
-        }
-      }
-
       if (isNewFlow) {
         if (!cancelled) {
           setFlowName("New Order Confirmation Flow");
+          const initial = compileMenusToGraph();
+          setGraphNodes(initial.compiledNodes);
+          setGraphEdges(initial.compiledEdges);
         }
         return;
       }
 
       try {
-        const remote = await api.flows.get(flowIdParam);
+        const [remote, graph] = await Promise.all([
+          api.flows.get(flowIdParam),
+          api.flows.getNodes(flowIdParam).catch(() => ({ nodes: [], edges: [] })),
+        ]);
         if (cancelled || !remote) return;
         if (remote.name) setFlowName(String(remote.name));
         if (remote.description || remote.greetingText) {
@@ -868,6 +872,33 @@ export default function FlowBuilderPage() {
         if (Array.isArray(remote.menus) && remote.menus.length > 0) {
           setMenus(remote.menus);
           setActiveMenuId(remote.menus[0].id);
+        }
+        const remoteNodes: any[] = Array.isArray(graph?.nodes) ? graph.nodes : [];
+        const remoteEdges: any[] = Array.isArray(graph?.edges) ? graph.edges : [];
+        if (remoteNodes.length > 0) {
+          const idToKey = new Map<number, string>();
+          const mappedNodes = remoteNodes.map((n: any, idx: number) => {
+            const key = String(n.node_key || `node_${n.id || idx + 1}`);
+            if (n.id) idToKey.set(Number(n.id), key);
+            return {
+              node_key: key,
+              node_type: (n.node_type || "play_audio") as any,
+              name: String(n.name || key),
+              is_start: Boolean(n.is_start),
+              configText: JSON.stringify(n.config || {}, null, 2),
+            };
+          });
+          setGraphNodes(mappedNodes);
+          const mappedEdges = remoteEdges
+            .map((e: any) => ({
+              source_key: idToKey.get(Number(e.source_node_id)) || "",
+              target_key: idToKey.get(Number(e.target_node_id)) || "",
+              condition_type: (e.condition_type || "always") as any,
+              condition_value: e.condition_value ? String(e.condition_value) : "",
+              priority: Number(e.priority ?? 1),
+            }))
+            .filter((e) => e.source_key && e.target_key);
+          setGraphEdges(mappedEdges);
         }
       } catch (err: any) {
         if (!cancelled) {
@@ -1176,59 +1207,364 @@ export default function FlowBuilderPage() {
     return errors;
   };
 
-  const handleSaveDraft = () => {
+  const compileMenusToGraph = () => {
+    const compiledNodes: Array<{
+      node_key: string;
+      node_type: "play_audio" | "gather_input" | "set_variable" | "transfer_call" | "hangup";
+      name: string;
+      is_start: boolean;
+      configText: string;
+    }> = [];
+    const compiledEdges: Array<{
+      source_key: string;
+      target_key: string;
+      condition_type: "always" | "dtmf" | "invalid_input" | "timeout" | "transfer_connected" | "transfer_failed" | "transfer_timeout";
+      condition_value: string;
+      priority: number;
+    }> = [];
+
+    const endKey = "flow_end";
+    const firstAudioId = Number((audioAssets[0] as any)?.id || 1);
+
+    menus.forEach((m: any, idx: number) => {
+      const slug = m.isStartMenu ? "main_menu" : `menu_${idx + 1}`;
+      const msgKey = `menu_${slug}_message`;
+      const gatherKey = `menu_${slug}_gather`;
+      const isStart = Boolean(m.isStartMenu || idx === 0);
+      const menuAudioId = Number(String(m.audioId || "").replace(/\D/g, "")) || firstAudioId;
+
+      compiledNodes.push({
+        node_key: msgKey,
+        node_type: "play_audio",
+        name: `${m.name} Message`,
+        is_start: isStart,
+        configText: JSON.stringify({ audio_asset_id: menuAudioId }, null, 2),
+      });
+
+      const allowedInputs = (m.dtmfActions || []).map((a: any) => String(a.key));
+      compiledNodes.push({
+        node_key: gatherKey,
+        node_type: "gather_input",
+        name: `${m.name} Input`,
+        is_start: false,
+        configText: JSON.stringify(
+          {
+            allowed_inputs: allowedInputs,
+            max_digits: 1,
+            max_invalid_retries: 2,
+            max_timeout_retries: 1,
+            timeout_seconds: Number(m.timeoutSeconds || 5),
+          },
+          null,
+          2
+        ),
+      });
+
+      compiledEdges.push({
+        source_key: msgKey,
+        target_key: gatherKey,
+        condition_type: "always",
+        condition_value: "",
+        priority: 1,
+      });
+
+      compiledEdges.push({
+        source_key: gatherKey,
+        target_key: msgKey,
+        condition_type: "timeout",
+        condition_value: "",
+        priority: 91,
+      });
+
+      compiledEdges.push({
+        source_key: gatherKey,
+        target_key: msgKey,
+        condition_type: "invalid_input",
+        condition_value: "",
+        priority: 90,
+      });
+
+      (m.dtmfActions || []).forEach((act: any, actIdx: number) => {
+        const keyStr = String(act.key);
+        const actionLower = String(act.businessAction || "").toLowerCase();
+        const isTransfer = actionLower.includes("transfer");
+        const isConfirm = actionLower.includes("confirm");
+        const isCancel = actionLower.includes("cancel");
+
+        if (isTransfer) {
+          const matchedDept =
+            departments.find((d) => {
+              const code = d.metadata?.queue_number || String(d.id);
+              return (
+                String(act.nextStep || "") === `Transfer to ${d.name} (${code})` ||
+                String(act.nextStep || "").includes(d.name) ||
+                String(d.id) === String(act.departmentId || act.targetDepartmentId || "")
+              );
+            }) || departments[0];
+          const deptId = Number(matchedDept?.id || 1);
+          const transferKey = `menu_${slug}_dtmf_${keyStr}_transfer_department`;
+          compiledNodes.push({
+            node_key: transferKey,
+            node_type: "transfer_call",
+            name: matchedDept ? `Transfer to ${matchedDept.name}` : `Transfer to Department ${deptId}`,
+            is_start: false,
+            configText: JSON.stringify({ department_id: deptId, target_type: "department" }, null, 2),
+          });
+          compiledEdges.push({
+            source_key: gatherKey,
+            target_key: transferKey,
+            condition_type: "dtmf",
+            condition_value: keyStr,
+            priority: actIdx + 1,
+          });
+          compiledEdges.push({
+            source_key: transferKey,
+            target_key: endKey,
+            condition_type: "transfer_connected",
+            condition_value: "",
+            priority: 1,
+          });
+        } else if (isConfirm || isCancel) {
+          const val = isConfirm ? "confirmed" : "cancelled";
+          const varKey = `menu_${slug}_dtmf_${keyStr}_set_order_action`;
+          compiledNodes.push({
+            node_key: varKey,
+            node_type: "set_variable",
+            name: `Set Order Action ${isConfirm ? "Confirmed" : "Cancelled"}`,
+            is_start: false,
+            configText: JSON.stringify(
+              {
+                key: "order_action",
+                value: val,
+                variables: { order_action: val },
+              },
+              null,
+              2
+            ),
+          });
+          compiledEdges.push({
+            source_key: gatherKey,
+            target_key: varKey,
+            condition_type: "dtmf",
+            condition_value: keyStr,
+            priority: actIdx + 1,
+          });
+          compiledEdges.push({
+            source_key: varKey,
+            target_key: endKey,
+            condition_type: "always",
+            condition_value: "",
+            priority: 1,
+          });
+        } else {
+          compiledEdges.push({
+            source_key: gatherKey,
+            target_key: endKey,
+            condition_type: "dtmf",
+            condition_value: keyStr,
+            priority: actIdx + 1,
+          });
+        }
+      });
+    });
+
+    compiledNodes.push({
+      node_key: endKey,
+      node_type: "hangup",
+      name: "End Flow",
+      is_start: false,
+      configText: JSON.stringify({ reason: "flow_completed" }, null, 2),
+    });
+
+    return { compiledNodes, compiledEdges };
+  };
+
+  const parseNodeConfig = (configText: string): Record<string, any> => {
     try {
-      if (typeof window !== "undefined") {
-        localStorage.setItem(
-          draftStorageKey,
-          JSON.stringify({
-            flowName,
-            flowDescription,
-            menus,
-            updatedAt: new Date().toISOString(),
-          })
-        );
-      }
-      showToast("Draft saved to browser storage", "success");
+      return configText.trim() ? JSON.parse(configText) : {};
     } catch {
-      showToast("Could not persist draft locally", "error");
+      return {};
     }
   };
 
-  const handleValidate = async () => {
-    setIsValidating(true);
-    try {
-      const errors = validateFlowData();
-      if (errors.length > 0) {
-        showToast(errors[0], "error");
-        return;
-      }
-      if (!isNewFlow) {
-        const res = await api.flows.validate(flowIdParam);
-        if (res && res.valid === false && Array.isArray(res.errors) && res.errors.length > 0) {
-          const firstErr = res.errors[0] as any;
-          showToast(typeof firstErr === "string" ? firstErr : firstErr?.message || "Flow validation failed", "error");
-          return;
+  const updateNodeConfig = (idx: number, patch: Record<string, any>) => {
+    setGraphNodes((prev) =>
+      prev.map((n, i) => {
+        if (i !== idx) return n;
+        const current = parseNodeConfig(n.configText);
+        return { ...n, configText: JSON.stringify({ ...current, ...patch }, null, 2) };
+      })
+    );
+  };
+
+  const getDefaultConfigForType = (nodeType: string): Record<string, any> => {
+    switch (nodeType) {
+      case "play_audio":
+        return { audio_asset_id: Number((audioAssets[0] as any)?.id || 1) };
+      case "gather_input":
+        return {
+          allowed_inputs: ["1", "2"],
+          max_digits: 1,
+          max_invalid_retries: 2,
+          max_timeout_retries: 1,
+          timeout_seconds: 5,
+        };
+      case "set_variable":
+        return { key: "order_action", value: "confirmed", variables: { order_action: "confirmed" } };
+      case "transfer_call":
+        return { department_id: Number((departments[0] as any)?.id || 1), target_type: "department" };
+      case "hangup":
+      default:
+        return { reason: "flow_completed" };
+    }
+  };
+
+  // Auto-sync Simple (Menus) -> Advanced (Nodes & Edges) whenever menus/audio/departments change in Simple mode
+  useEffect(() => {
+    if (showGraphEditor) return;
+    if (!isNewFlow && graphNodes.length > 0) return;
+    const { compiledNodes, compiledEdges } = compileMenusToGraph();
+    setGraphNodes(compiledNodes);
+    setGraphEdges(compiledEdges);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menus, audioAssets, departments, showGraphEditor, isNewFlow]);
+
+  const syncFlowToMainEngine = async (): Promise<string> => {
+    const start = menus.find((m) => m.isStartMenu) || menus[0];
+    const confirmAction = start?.dtmfActions?.find((a) =>
+      a.businessAction.toLowerCase().includes("confirm")
+    );
+    const cancelAction = start?.dtmfActions?.find((a) =>
+      a.businessAction.toLowerCase().includes("cancel")
+    );
+
+    const flowPayload = {
+      name: flowName.trim() || "Order Confirmation Flow",
+      description: flowDescription.trim(),
+      confirm_key: confirmAction?.key || "1",
+      cancel_key: cancelAction?.key || "2",
+      menus,
+    };
+
+    let targetId = flowIdParam;
+    if (isNewFlow) {
+      const created = await api.flows.create(flowPayload);
+      targetId = String(created?.id ?? created?.flow_id ?? created?.data?.id ?? "");
+    } else {
+      await api.flows.update(flowIdParam, flowPayload);
+    }
+
+    if (!targetId) {
+      throw new Error("Failed to obtain flow ID from Main Engine.");
+    }
+
+    // Use current graphNodes/graphEdges (pre-populated with minimal defaults, or customized by pro users)
+    let nodesToSync = graphNodes;
+    let edgesToSync = graphEdges;
+    if (nodesToSync.length === 0) {
+      const compiled = compileMenusToGraph();
+      nodesToSync = compiled.compiledNodes;
+      edgesToSync = compiled.compiledEdges;
+      setGraphNodes(nodesToSync);
+      setGraphEdges(edgesToSync);
+    }
+
+    // Ensure every gather_input node has required timeout & invalid_input edges (default to menu message / start node)
+    const defaultReplayNodeKey =
+      nodesToSync.find((n) => n.node_key === "menu_main_menu_message")?.node_key ||
+      nodesToSync.find((n) => n.is_start)?.node_key ||
+      nodesToSync.find((n) => n.node_type === "play_audio")?.node_key ||
+      nodesToSync[0]?.node_key;
+    if (defaultReplayNodeKey) {
+      const extraEdges: typeof edgesToSync = [];
+      for (const n of nodesToSync) {
+        if (n.node_type !== "gather_input") continue;
+        if (!edgesToSync.some((e) => e.source_key === n.node_key && e.condition_type === "timeout")) {
+          extraEdges.push({
+            source_key: n.node_key,
+            target_key: defaultReplayNodeKey,
+            condition_type: "timeout",
+            condition_value: "",
+            priority: 91,
+          });
+        }
+        if (!edgesToSync.some((e) => e.source_key === n.node_key && e.condition_type === "invalid_input")) {
+          extraEdges.push({
+            source_key: n.node_key,
+            target_key: defaultReplayNodeKey,
+            condition_type: "invalid_input",
+            condition_value: "",
+            priority: 90,
+          });
         }
       }
-      showToast(
-        `Flow AST validated: ${menus.length} menus verified cleanly.`,
-        "success"
-      );
-    } catch (err: any) {
-      showToast(err?.message || "Server validation failed.", "error");
-    } finally {
-      setIsValidating(false);
+      if (extraEdges.length > 0) {
+        edgesToSync = [...edgesToSync, ...extraEdges];
+        setGraphEdges(edgesToSync);
+      }
     }
+
+    // Clear existing nodes & edges in Main Engine before recreating
+    const existingGraph = await api.flows.getNodes(targetId).catch(() => ({ nodes: [], edges: [] }));
+    for (const edge of (existingGraph.edges || []) as any[]) {
+      if (edge?.id) await api.flows.deleteEdge(edge.id).catch(() => {});
+    }
+    for (const node of (existingGraph.nodes || []) as any[]) {
+      if (node?.id) await api.flows.deleteNode(node.id).catch(() => {});
+    }
+
+    const keyToNodeId = new Map<string, number>();
+    let startNodeId: number | null = null;
+
+    for (let i = 0; i < nodesToSync.length; i++) {
+      const n = nodesToSync[i];
+      let parsedConfig: Record<string, unknown> = {};
+      try {
+        parsedConfig = n.configText.trim() ? JSON.parse(n.configText) : {};
+      } catch {
+        throw new Error(`Invalid JSON config on node "${n.node_key}".`);
+      }
+
+      const createdNode: any = await api.flows.createNode(targetId, {
+        node_key: n.node_key,
+        node_type: n.node_type,
+        name: n.name,
+        is_start: n.is_start,
+        config: parsedConfig,
+        position_x: 150 + i * 220,
+        position_y: 120,
+      });
+      const nid = Number(createdNode?.id ?? createdNode?.node?.id ?? createdNode?.data?.id);
+      if (nid) {
+        keyToNodeId.set(n.node_key, nid);
+        if (n.is_start || !startNodeId) {
+          startNodeId = nid;
+        }
+      }
+    }
+
+    for (const e of edgesToSync) {
+      const sourceId = keyToNodeId.get(e.source_key);
+      const targetNodeId = keyToNodeId.get(e.target_key);
+      if (!sourceId || !targetNodeId) continue;
+      await api.flows.createEdge(targetId, {
+        source_node_id: sourceId,
+        target_node_id: targetNodeId,
+        condition_type: e.condition_type,
+        condition_value: e.condition_value ? e.condition_value : null,
+        priority: Number(e.priority || 1),
+      });
+    }
+
+    if (startNodeId) {
+      await api.flows.update(targetId, { start_node_id: startNodeId } as any);
+    }
+
+    return targetId;
   };
 
-  const handlePublish = async () => {
-    const errors = validateFlowData();
-    if (errors.length > 0) {
-      showToast(errors[0], "error");
-      return;
-    }
-    setIsPublishing(true);
+  const handleSaveDraft = async () => {
+    setIsValidating(true);
     try {
       const start = menus.find((m) => m.isStartMenu) || menus[0];
       const confirmAction = start?.dtmfActions?.find((a) =>
@@ -1254,12 +1590,64 @@ export default function FlowBuilderPage() {
         await api.flows.update(flowIdParam, flowPayload);
       }
 
-      if (targetId) {
-        await api.flows.publish(targetId, { menus });
+      await refreshWorkspace();
+      showToast("Flow draft saved to Main Engine", "success");
+      if (isNewFlow && targetId) {
+        router.replace(`/flows/builder/${targetId}`);
       }
-      if (typeof window !== "undefined") {
-        localStorage.removeItem(draftStorageKey);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to save draft to Main Engine", "error");
+    } finally {
+      setIsValidating(false);
+    }
+  };
+
+  const handleValidate = async () => {
+    setIsValidating(true);
+    try {
+      const errors = validateFlowData();
+      if (errors.length > 0) {
+        showToast(errors[0], "error");
+        return;
       }
+      const targetId = await syncFlowToMainEngine();
+      const res = await api.flows.validate(targetId);
+      if (res && res.valid === false && Array.isArray(res.errors) && res.errors.length > 0) {
+        const firstErr = res.errors[0] as any;
+        showToast(typeof firstErr === "string" ? firstErr : firstErr?.message || "Flow validation failed", "error");
+        return;
+      }
+      showToast(
+        `Flow verified in Main Engine: ${menus.length} menus ready to publish.`,
+        "success"
+      );
+      if (isNewFlow && targetId) {
+        router.replace(`/flows/builder/${targetId}`);
+      }
+    } catch (err: any) {
+      showToast(err?.message || "Server validation failed.", "error");
+    } finally {
+      setIsValidating(false);
+    }
+  };
+
+  const handlePublish = async () => {
+    const errors = validateFlowData();
+    if (errors.length > 0) {
+      showToast(errors[0], "error");
+      return;
+    }
+    setIsPublishing(true);
+    try {
+      const targetId = await syncFlowToMainEngine();
+      const validation: any = await api.flows.validate(targetId);
+      if (validation && validation.valid === false) {
+        const firstErr = Array.isArray(validation.errors) && validation.errors[0];
+        const msg = typeof firstErr === "string" ? firstErr : firstErr?.message || "Flow validation failed.";
+        showToast(msg, "error");
+        return;
+      }
+      await api.flows.publish(targetId, { menus });
       await refreshWorkspace();
       showToast("Flow published and active for calls.", "success");
       router.push("/flows");
@@ -1334,7 +1722,7 @@ export default function FlowBuilderPage() {
             ============================================================== */}
         <div className="xl:col-span-7 flex flex-col gap-6">
 
-          {/* Section 01: Flow Info */}
+          {/* Section 01: Flow Info (Always on top) */}
           <section className="bg-surface-container-lowest rounded-2xl p-6 md:p-7 shadow-stitch-card border border-outline-variant/30 space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-surface-container">
               <div className="flex items-center gap-2.5">
@@ -1388,6 +1776,515 @@ export default function FlowBuilderPage() {
             </div>
           </section>
 
+          {/* Simple vs Advanced (Nodes & Edges) Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-surface-container-lowest rounded-2xl px-4 py-3 border border-outline-variant/30 shadow-xs">
+            <div>
+              <div className="text-xs font-bold text-on-surface">
+                {showGraphEditor
+                  ? `Advanced Graph Editor (${graphNodes.length} nodes · ${graphEdges.length} edges)`
+                  : `Simple Menu Builder (${menus[0]?.dtmfActions?.length || 0} keypad actions · ${graphNodes.length} auto-nodes)`}
+              </div>
+              <p className="text-[11px] text-on-surface-variant">
+                {showGraphEditor
+                  ? "Editing Main Engine nodes and edges directly."
+                  : "Keypad actions automatically sync to Main Engine nodes & edges."}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (!showGraphEditor) {
+                  const { compiledNodes, compiledEdges } = compileMenusToGraph();
+                  setGraphNodes(compiledNodes);
+                  setGraphEdges(compiledEdges);
+                }
+                setShowGraphEditor((prev) => !prev);
+              }}
+              className="px-3.5 py-1.5 rounded-full bg-surface-container-low hover:bg-surface-container border border-outline-variant/30 text-xs font-bold text-on-surface transition-all cursor-pointer"
+            >
+              {showGraphEditor ? "Back to Simple Settings" : "Customize Nodes & Edges"}
+            </button>
+          </div>
+
+          {showGraphEditor && (
+            <section className="bg-surface-container-lowest rounded-2xl p-6 shadow-stitch-card border border-outline-variant/30 space-y-6">
+              {/* Nodes Editor */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between border-b border-surface-container pb-2">
+                  <div>
+                    <h2 className="text-base font-bold text-on-surface">Flow Nodes ({graphNodes.length})</h2>
+                    <p className="text-xs text-on-surface-variant">
+                      Define Main Engine nodes (`play_audio`, `gather_input`, `set_variable`, `transfer_call`, `hangup`).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setGraphNodes((prev) => [
+                        ...prev,
+                        {
+                          node_key: `node_${prev.length + 1}`,
+                          node_type: "play_audio",
+                          name: `Node ${prev.length + 1}`,
+                          is_start: prev.length === 0,
+                          configText: JSON.stringify({ audio_asset_id: Number((audioAssets[0] as any)?.id || 1) }, null, 2),
+                        },
+                      ])
+                    }
+                    className="px-3 py-1.5 rounded-full btn-gradient-primary text-white text-xs font-bold cursor-pointer"
+                  >
+                    + Add Node
+                  </button>
+                </div>
+
+                {graphNodes.length === 0 ? (
+                  <p className="text-xs text-on-surface-variant py-3">
+                    No nodes yet. Click &quot;Generate Nodes &amp; Edges from Menus&quot; or &quot;+ Add Node&quot;.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {graphNodes.map((node, idx) => (
+                      <div key={idx} className="p-3.5 rounded-xl bg-surface-container-low/70 border border-outline-variant/25 space-y-2.5 text-xs">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div>
+                            <label className="block font-semibold text-on-surface-variant mb-1">node_key</label>
+                            <input
+                              type="text"
+                              value={node.node_key}
+                              onChange={(e) =>
+                                setGraphNodes((prev) => prev.map((n, i) => (i === idx ? { ...n, node_key: e.target.value } : n)))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-on-surface-variant mb-1">node_type</label>
+                            <select
+                              value={node.node_type}
+                              onChange={(e) => {
+                                const nextType = e.target.value as any;
+                                const defCfg = JSON.stringify(getDefaultConfigForType(nextType), null, 2);
+                                setGraphNodes((prev) =>
+                                  prev.map((n, i) => (i === idx ? { ...n, node_type: nextType, configText: defCfg } : n))
+                                );
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                            >
+                              <option value="play_audio">play_audio</option>
+                              <option value="gather_input">gather_input</option>
+                              <option value="set_variable">set_variable</option>
+                              <option value="transfer_call">transfer_call</option>
+                              <option value="hangup">hangup</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-on-surface-variant mb-1">Name</label>
+                            <input
+                              type="text"
+                              value={node.name}
+                              onChange={(e) =>
+                                setGraphNodes((prev) => prev.map((n, i) => (i === idx ? { ...n, name: e.target.value } : n)))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 text-on-surface"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Typed Node Configuration Fields (No raw JSON) */}
+                        {(() => {
+                          const cfg = parseNodeConfig(node.configText);
+                          if (node.node_type === "play_audio") {
+                            return (
+                              <div>
+                                <label className="block font-semibold text-on-surface-variant mb-1">
+                                  Audio Asset
+                                </label>
+                                <select
+                                  value={String(cfg.audio_asset_id || "")}
+                                  onChange={(e) => updateNodeConfig(idx, { audio_asset_id: Number(e.target.value) || 1 })}
+                                  className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 text-on-surface"
+                                >
+                                  <option value="">Select audio asset...</option>
+                                  {audioAssets.map((a) => (
+                                    <option key={a.id} value={a.id}>
+                                      #{a.id} — {a.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            );
+                          }
+                          if (node.node_type === "gather_input") {
+                            return (
+                              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                                <div className="col-span-2 sm:col-span-1">
+                                  <label className="block font-semibold text-on-surface-variant mb-1">Allowed Keys</label>
+                                  <input
+                                    type="text"
+                                    value={Array.isArray(cfg.allowed_inputs) ? cfg.allowed_inputs.join(",") : "1,2"}
+                                    onChange={(e) =>
+                                      updateNodeConfig(idx, {
+                                        allowed_inputs: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                                      })
+                                    }
+                                    placeholder="1,2"
+                                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-on-surface-variant mb-1">Timeout (s)</label>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={60}
+                                    value={Number(cfg.timeout_seconds ?? 5)}
+                                    onChange={(e) => updateNodeConfig(idx, { timeout_seconds: Number(e.target.value) || 5 })}
+                                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-on-surface-variant mb-1">Max Digits</label>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={10}
+                                    value={Number(cfg.max_digits ?? 1)}
+                                    onChange={(e) => updateNodeConfig(idx, { max_digits: Number(e.target.value) || 1 })}
+                                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-on-surface-variant mb-1">Invalid Retries</label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={5}
+                                    value={Number(cfg.max_invalid_retries ?? 2)}
+                                    onChange={(e) => updateNodeConfig(idx, { max_invalid_retries: Number(e.target.value) || 0 })}
+                                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-on-surface-variant mb-1">Timeout Retries</label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={5}
+                                    value={Number(cfg.max_timeout_retries ?? 1)}
+                                    onChange={(e) => updateNodeConfig(idx, { max_timeout_retries: Number(e.target.value) || 0 })}
+                                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                                  />
+                                </div>
+                              </div>
+                            );
+                          }
+                          if (node.node_type === "set_variable") {
+                            const varKey = String(cfg.key || "order_action");
+                            const varVal = String(cfg.value || "confirmed");
+                            return (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div>
+                                  <label className="block font-semibold text-on-surface-variant mb-1">Variable Key</label>
+                                  <input
+                                    type="text"
+                                    value={varKey}
+                                    onChange={(e) => {
+                                      const k = e.target.value;
+                                      updateNodeConfig(idx, { key: k, value: varVal, variables: { [k]: varVal } });
+                                    }}
+                                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-on-surface-variant mb-1">Variable Value</label>
+                                  <input
+                                    type="text"
+                                    value={varVal}
+                                    onChange={(e) => {
+                                      const v = e.target.value;
+                                      updateNodeConfig(idx, { key: varKey, value: v, variables: { [varKey]: v } });
+                                    }}
+                                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                                  />
+                                </div>
+                              </div>
+                            );
+                          }
+                          if (node.node_type === "transfer_call") {
+                            return (
+                              <div>
+                                <label className="block font-semibold text-on-surface-variant mb-1">Target Department</label>
+                                <select
+                                  value={
+                                    departments.some((d) => String(d.id) === String(cfg.department_id))
+                                      ? String(cfg.department_id)
+                                      : String(departments[0]?.id || "")
+                                  }
+                                  onChange={(e) =>
+                                    updateNodeConfig(idx, {
+                                      department_id: Number(e.target.value) || Number(departments[0]?.id || 1),
+                                      target_type: "department",
+                                    })
+                                  }
+                                  className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 text-on-surface"
+                                >
+                                  {departments.length === 0 && <option value="">No departments available</option>}
+                                  {departments.map((d) => (
+                                    <option key={d.id} value={d.id}>
+                                      #{d.id} — {d.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            );
+                          }
+                          return (
+                            <div>
+                              <label className="block font-semibold text-on-surface-variant mb-1">Hangup Reason</label>
+                              <input
+                                type="text"
+                                value={String(cfg.reason || "flow_completed")}
+                                onChange={(e) => updateNodeConfig(idx, { reason: e.target.value })}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                              />
+                            </div>
+                          );
+                        })()}
+
+                        {node.node_type === "gather_input" && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                              <label className="block font-semibold text-on-surface-variant mb-1">
+                                Timeout Target (timeout edge)
+                              </label>
+                              <select
+                                value={
+                                  graphEdges.find(
+                                    (e) => e.source_key === node.node_key && e.condition_type === "timeout"
+                                  )?.target_key || ""
+                                }
+                                onChange={(e) => {
+                                  const targetKey = e.target.value;
+                                  setGraphEdges((prev) => {
+                                    const filtered = prev.filter(
+                                      (ed) => !(ed.source_key === node.node_key && ed.condition_type === "timeout")
+                                    );
+                                    if (!targetKey) return filtered;
+                                    return [
+                                      ...filtered,
+                                      {
+                                        source_key: node.node_key,
+                                        target_key: targetKey,
+                                        condition_type: "timeout",
+                                        condition_value: "",
+                                        priority: 91,
+                                      },
+                                    ];
+                                  });
+                                }}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                              >
+                                <option value="">Select timeout target node...</option>
+                                {graphNodes
+                                  .filter((n) => n.node_key !== node.node_key)
+                                  .map((n) => (
+                                    <option key={n.node_key} value={n.node_key}>
+                                      {n.node_key} ({n.node_type})
+                                    </option>
+                                  ))}
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="block font-semibold text-on-surface-variant mb-1">
+                                Invalid Input Target (invalid_input edge)
+                              </label>
+                              <select
+                                value={
+                                  graphEdges.find(
+                                    (e) => e.source_key === node.node_key && e.condition_type === "invalid_input"
+                                  )?.target_key || ""
+                                }
+                                onChange={(e) => {
+                                  const targetKey = e.target.value;
+                                  setGraphEdges((prev) => {
+                                    const filtered = prev.filter(
+                                      (ed) => !(ed.source_key === node.node_key && ed.condition_type === "invalid_input")
+                                    );
+                                    if (!targetKey) return filtered;
+                                    return [
+                                      ...filtered,
+                                      {
+                                        source_key: node.node_key,
+                                        target_key: targetKey,
+                                        condition_type: "invalid_input",
+                                        condition_value: "",
+                                        priority: 90,
+                                      },
+                                    ];
+                                  });
+                                }}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                              >
+                                <option value="">Select invalid input target node...</option>
+                                {graphNodes
+                                  .filter((n) => n.node_key !== node.node_key)
+                                  .map((n) => (
+                                    <option key={n.node_key} value={n.node_key}>
+                                      {n.node_key} ({n.node_type})
+                                    </option>
+                                  ))}
+                              </select>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-between">
+                          <label className="inline-flex items-center gap-1.5 font-semibold text-on-surface cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={node.is_start}
+                              onChange={(e) =>
+                                setGraphNodes((prev) =>
+                                  prev.map((n, i) => ({ ...n, is_start: i === idx ? e.target.checked : false }))
+                                )
+                              }
+                            />
+                            <span>Start Node (`is_start`)</span>
+                          </label>
+                          <button
+                            type="button"
+                            title="Delete Node"
+                            aria-label="Delete Node"
+                            onClick={() => setGraphNodes((prev) => prev.filter((_, i) => i !== idx))}
+                            className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                          >
+                            <Icon name="delete" size={16} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Edges Editor */}
+              <div className="space-y-3 pt-2 border-t border-surface-container">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-base font-bold text-on-surface">Flow Edges ({graphEdges.length})</h2>
+                    <p className="text-xs text-on-surface-variant">Connect source node to target node.</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={graphNodes.length < 2}
+                    onClick={() =>
+                      setGraphEdges((prev) => [
+                        ...prev,
+                        {
+                          source_key: graphNodes[0]?.node_key || "",
+                          target_key: graphNodes[1]?.node_key || graphNodes[0]?.node_key || "",
+                          condition_type: "always",
+                          condition_value: "",
+                          priority: 1,
+                        },
+                      ])
+                    }
+                    className="px-3 py-1.5 rounded-full btn-gradient-primary text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
+                  >
+                    + Add Edge
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  {graphEdges.map((edge, idx) => (
+                    <div key={idx} className="p-3 rounded-xl bg-surface-container-low/70 border border-outline-variant/25 space-y-2.5 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block font-semibold text-on-surface-variant mb-1">Source Node</label>
+                          <select
+                            value={edge.source_key}
+                            onChange={(e) =>
+                              setGraphEdges((prev) => prev.map((ed, i) => (i === idx ? { ...ed, source_key: e.target.value } : ed)))
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                          >
+                            {graphNodes.map((n) => (
+                              <option key={n.node_key} value={n.node_key}>{n.node_key}</option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block font-semibold text-on-surface-variant mb-1">Condition Type</label>
+                          <select
+                            value={edge.condition_type}
+                            onChange={(e) =>
+                              setGraphEdges((prev) => prev.map((ed, i) => (i === idx ? { ...ed, condition_type: e.target.value as any } : ed)))
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                          >
+                            <option value="always">always</option>
+                            <option value="dtmf">dtmf</option>
+                            <option value="invalid_input">invalid_input</option>
+                            <option value="timeout">timeout</option>
+                            <option value="transfer_connected">transfer_connected</option>
+                            <option value="transfer_failed">transfer_failed</option>
+                            <option value="transfer_timeout">transfer_timeout</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex items-end gap-2.5">
+                        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block font-semibold text-on-surface-variant mb-1">Condition Value</label>
+                            <input
+                              type="text"
+                              value={edge.condition_value}
+                              placeholder={edge.condition_type === "dtmf" ? "e.g. 1" : "optional"}
+                              onChange={(e) =>
+                                setGraphEdges((prev) => prev.map((ed, i) => (i === idx ? { ...ed, condition_value: e.target.value } : ed)))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block font-semibold text-on-surface-variant mb-1">Target Node</label>
+                            <select
+                              value={edge.target_key}
+                              onChange={(e) =>
+                                setGraphEdges((prev) => prev.map((ed, i) => (i === idx ? { ...ed, target_key: e.target.value } : ed)))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
+                            >
+                              {graphNodes.map((n) => (
+                                <option key={n.node_key} value={n.node_key}>{n.node_key}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          title="Delete Edge"
+                          aria-label="Delete Edge"
+                          onClick={() => setGraphEdges((prev) => prev.filter((_, i) => i !== idx))}
+                          className="p-2 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0"
+                        >
+                          <Icon name="delete" size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {!showGraphEditor && (
+            <>
           {/* Section 02: Menus (Multi-Menu Management: Select Preset or Create Custom) */}
           <section className="bg-surface-container-lowest rounded-2xl p-6 md:p-7 shadow-stitch-card border border-outline-variant/30 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-surface-container">
@@ -2126,6 +3023,8 @@ export default function FlowBuilderPage() {
               }
             />
               </section>
+            </>
+          )}
             </>
           )}
         </div>

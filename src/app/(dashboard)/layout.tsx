@@ -435,7 +435,9 @@ export default function DashboardLayout({
                   <div className="text-xs font-semibold text-on-surface-variant px-3 py-1.5">
                     Connected businesses
                   </div>
-                  {businesses.map((biz) => (
+                  {businesses
+                    .filter((biz: any) => String(biz?.status || "active").toLowerCase() === "active" && !biz?.deleted_at)
+                    .map((biz) => (
                     <button
                       key={biz.id}
                       onClick={() => {

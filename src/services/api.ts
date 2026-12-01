@@ -4,8 +4,7 @@
  * Never calls Main Engine directly. Attaches Bearer access_token and X-Business-ID on every request.
  */
 
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "";
 
 // ==========================================
 // DOMAIN TYPES
@@ -735,10 +734,12 @@ export const api = {
       return rows.map((b: any) => ({
         id: String(b.id),
         uuid: b.uuid,
+        slug: b.slug || "",
         phone: b.phone,
         name: b.name || b.business_name || `Business #${b.id}`,
         domain: b.domain || b.website || "",
         timezone: b.timezone || "Asia/Dhaka",
+        triggerMode: b.call_enabled ? "instant" : "manual",
         cachedBalance: Number(b.cachedBalance ?? b.balance ?? b.wallet_balance ?? 0),
         status: b.status || "active",
         platform: b.platform || "woocommerce",

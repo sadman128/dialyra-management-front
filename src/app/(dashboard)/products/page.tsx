@@ -450,7 +450,7 @@ export default function ProductsPage() {
                 className="bg-surface-container-low text-on-surface text-xs sm:text-sm font-semibold px-3 py-1.5 rounded-full border border-outline-variant/30 focus:outline-none focus:ring-2 focus:ring-[#9a55ff]/30 cursor-pointer"
               >
                 <option value="all">All Flows</option>
-                {businessFlows.map((flow) => (
+                {businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
                   <option key={flow.id} value={flow.id}>
                     {flow.name} {flow.isDefault ? "(Default)" : ""}
                   </option>
@@ -493,7 +493,7 @@ export default function ProductsPage() {
                 disabled={isBulkWorking || !hasFlows}
                 className="bg-white dark:bg-[#18181b] text-on-surface text-xs font-semibold px-3 py-1.5 rounded-full border border-outline-variant/30 focus:outline-none focus:border-[#9a55ff] cursor-pointer"
               >
-                {businessFlows.map((flow) => (
+                {businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
                   <option key={flow.id} value={flow.id}>
                     {flow.name} {flow.isDefault ? "(Default)" : ""}
                   </option>
@@ -628,7 +628,7 @@ export default function ProductsPage() {
                               className="w-full appearance-none bg-surface-container-low hover:bg-surface-container text-xs sm:text-sm font-semibold text-on-surface pl-8 pr-8 py-2 rounded-full border border-outline-variant/30 focus:outline-none focus:ring-2 focus:ring-[#9a55ff]/30 transition cursor-pointer shadow-2xs"
                               title="Change assigned flow"
                             >
-                              {businessFlows.map((flow) => (
+                              {businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
                                 <option key={flow.id} value={flow.id}>
                                   {flow.name} {flow.isDefault ? "(Default)" : ""}
                                 </option>
@@ -763,7 +763,7 @@ export default function ProductsPage() {
                   onChange={(e) => setNewProductFlowId(e.target.value)}
                   className="w-full px-3.5 py-2 rounded-xl bg-surface-container-low border border-outline-variant/30 text-on-surface font-semibold focus:outline-none focus:ring-2 focus:ring-[#9a55ff]/30 cursor-pointer"
                 >
-                  {businessFlows.map((flow) => (
+                  {businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
                     <option key={flow.id} value={flow.id}>
                       {flow.name} {flow.isDefault ? "(Default Flow)" : ""}
                     </option>
@@ -870,7 +870,7 @@ export default function ProductsPage() {
                   onChange={(e) => setEditProductFlowId(e.target.value)}
                   className="w-full px-3.5 py-2 rounded-xl bg-surface-container-low border border-outline-variant/30 text-on-surface font-semibold focus:outline-none focus:ring-2 focus:ring-[#9a55ff]/30 cursor-pointer"
                 >
-                  {businessFlows.map((flow) => (
+                  {businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
                     <option key={flow.id} value={flow.id}>
                       {flow.name} {flow.isDefault ? "(Default Flow)" : ""}
                     </option>
