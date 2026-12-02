@@ -127,7 +127,7 @@ export default function AgentsPage() {
               accountStatus: String(a.status || "active").toLowerCase(),
               rawAvailability: rawAvail,
               departmentId: agentDeptMap.get(String(a.id))?.id || "",
-              department: agentDeptMap.get(String(a.id))?.name || "Unassigned",
+              department: agentDeptMap.get(String(a.id))?.name || a.metadata?.department || "General",
               extension: allBoundExts.length > 0 ? allBoundExts.join(", ") : String(a.sip_extension || a.extension_id || "—"),
             status,
             sipUser: a.sip_username || `agent_${a.id}`,
@@ -516,25 +516,18 @@ export default function AgentsPage() {
                     Ext #{ag.extension}
                   </td>
                   <td className="py-4 px-5">
-                    {(() => {
-                      const raw = ((ag as any).rawAvailability || ag.status.toLowerCase()) as string;
-                      const badge =
-                        raw === "available"
-                          ? { label: "Available", dot: "bg-emerald-500", text: "text-emerald-600 dark:text-emerald-400" }
-                          : raw === "busy"
-                          ? { label: "Busy", dot: "bg-amber-500", text: "text-amber-600 dark:text-amber-400" }
-                          : raw === "paused"
-                          ? { label: "Paused", dot: "bg-sky-500", text: "text-sky-600 dark:text-sky-400" }
-                          : raw === "after_call_work"
-                          ? { label: "After Call Work", dot: "bg-purple-500", text: "text-purple-600 dark:text-purple-400" }
-                          : { label: "Offline", dot: "bg-zinc-400", text: "text-on-surface-variant" };
-                      return (
-                        <span className={`inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold ${badge.text}`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${badge.dot}`} />
-                          <span>{badge.label}</span>
-                        </span>
-                      );
-                    })()}
+                    <select
+                      value={(ag as any).rawAvailability || ag.status.toLowerCase()}
+                      disabled={busyAgentId === ag.id}
+                      onChange={(e) => handleChangeAvailability(ag.id, e.target.value as any)}
+                      className="px-2.5 py-1 rounded-lg bg-surface-container-low border border-outline-variant/30 text-xs font-bold text-on-surface cursor-pointer disabled:opacity-50"
+                    >
+                      <option value="available">Available</option>
+                      <option value="busy">Busy</option>
+                      <option value="paused">Paused</option>
+                      <option value="after_call_work">After Call Work</option>
+                      <option value="offline">Offline</option>
+                    </select>
                   </td>
                   <td className="py-4 px-5">
                     <button
