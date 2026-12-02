@@ -1133,6 +1133,21 @@ export const api = {
         method: "DELETE",
       });
     },
+    async listAgents(id: string | number): Promise<any[]> {
+      const res = await request<{ items?: any[] } | any[]>(`/api/v1/departments/${id}/agents`);
+      return Array.isArray(res) ? res : res.items || [];
+    },
+    async addAgent(id: string | number, agent_id: number, priority = 1): Promise<{ success: boolean }> {
+      return request<{ success: boolean }>(`/api/v1/departments/${id}/agents`, {
+        method: "POST",
+        body: JSON.stringify({ agent_id, priority }),
+      });
+    },
+    async removeAgent(id: string | number, agentId: string | number): Promise<{ success: boolean }> {
+      return request<{ success: boolean }>(`/api/v1/departments/${id}/agents/${agentId}`, {
+        method: "DELETE",
+      });
+    },
   },
 
   // 7. Agents
@@ -1141,15 +1156,37 @@ export const api = {
       const res = await request<{ items?: AgentItem[] } | AgentItem[]>("/api/v1/agents");
       return Array.isArray(res) ? res : res.items || [];
     },
+    async eligibleUsers(): Promise<
+      Array<{ id: number; full_name: string; email: string; already_agent: boolean; agent_id: number | null }>
+    > {
+      const res = await request<{ items?: any[] }>("/api/v1/agents/eligible-users");
+      return Array.isArray(res?.items) ? res.items : [];
+    },
+    async createUser(payload: {
+      full_name: string;
+      email: string;
+      password: string;
+    }): Promise<{ user?: { id: number; full_name: string; email: string } }> {
+      return request("/api/v1/agents/users", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    },
     async create(agent: Partial<AgentItem>): Promise<AgentItem> {
       return request<AgentItem>("/api/v1/agents", {
         method: "POST",
         body: JSON.stringify(agent),
       });
     },
+    async update(id: string | number, agent: Partial<AgentItem>): Promise<AgentItem> {
+      return request<AgentItem>(`/api/v1/agents/${id}`, {
+        method: "PUT",
+        body: JSON.stringify(agent),
+      });
+    },
     async setAvailability(
       id: string | number,
-      status: "available" | "busy" | "offline" | "paused"
+      status: "available" | "busy" | "offline" | "paused" | "after_call_work"
     ): Promise<{ success: boolean }> {
       return request<{ success: boolean }>(`/api/v1/agents/${id}/availability`, {
         method: "POST",
@@ -1173,6 +1210,18 @@ export const api = {
       return request<ExtensionItem>("/api/v1/extensions", {
         method: "POST",
         body: JSON.stringify(ext),
+      });
+    },
+    async update(id: string | number, ext: Partial<ExtensionItem>): Promise<ExtensionItem> {
+      return request<ExtensionItem>(`/api/v1/extensions/${id}`, {
+        method: "PUT",
+        body: JSON.stringify(ext),
+      });
+    },
+    async bind(id: string | number, agent_id: number | null): Promise<{ success: boolean }> {
+      return request<{ success: boolean }>(`/api/v1/extensions/${id}/bind`, {
+        method: "POST",
+        body: JSON.stringify({ agent_id }),
       });
     },
     async delete(id: string | number): Promise<{ success: boolean }> {

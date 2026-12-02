@@ -5,7 +5,7 @@ export interface CountryCodeItem {
 }
 
 export const COUNTRY_CODES: CountryCodeItem[] = [
-  { code: "+880", country: "Bangladesh", label: "BD (+880)" },
+  { code: "+88", country: "Bangladesh", label: "BD (+88)" },
   { code: "+1", country: "United States / Canada", label: "US/CA (+1)" },
   { code: "+44", country: "United Kingdom", label: "GB (+44)" },
   { code: "+91", country: "India", label: "IN (+91)" },

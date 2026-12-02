@@ -169,7 +169,8 @@ export default function SettingsPage() {
   const [profileForm, setProfileForm] = useState({
     businessName: activeBusiness?.name || "",
     ownerName: "",
-    email: "",
+    businessEmail: "",
+    userEmail: "",
     phone: "",
     timezone: "Asia/Dhaka",
     allowGlobalSipFallback: activeBusiness?.allowGlobalSipFallback ?? false,
@@ -203,7 +204,7 @@ export default function SettingsPage() {
       setProfileForm(prev => ({
         ...prev,
         ownerName: currentUser.full_name || currentUser.name || prev.ownerName,
-        email: currentUser.email || prev.email,
+        userEmail: currentUser.email || prev.userEmail,
         businessName: activeBusiness?.name || prev.businessName,
       }));
     }
@@ -456,7 +457,8 @@ export default function SettingsPage() {
         ...prev,
         businessName: s.business_name || activeBusiness?.name || prev.businessName,
         ownerName: currentUser?.full_name || prev.ownerName,
-        email: currentUser?.email || activeBusiness?.email || prev.email,
+        businessEmail: (s as any).email ?? activeBusiness?.email ?? prev.businessEmail,
+        userEmail: currentUser?.email || prev.userEmail,
         phone: s.phone ?? activeBusiness?.phone ?? prev.phone,
         timezone: (s.timezone || prev.timezone).replace(/\s*\(.*\)$/, ""),
         allowGlobalSipFallback:
@@ -563,7 +565,8 @@ export default function SettingsPage() {
     setProfileForm({
       businessName: activeBusiness?.name || "",
       ownerName: currentUser?.full_name || "",
-      email: currentUser?.email || activeBusiness?.email || "",
+      businessEmail: activeBusiness?.email || "",
+      userEmail: currentUser?.email || "",
       phone: activeBusiness?.phone || "",
       timezone: (activeBusiness?.timezone || "Asia/Dhaka").replace(/\s*\(.*\)$/, ""),
       allowGlobalSipFallback: activeBusiness?.allowGlobalSipFallback ?? false,
@@ -601,9 +604,9 @@ export default function SettingsPage() {
         platform,
         platform_version: platform === "custom" ? null : platformVersion,
         timezone: profileForm.timezone.replace(/\s*\(.*\)$/, ""),
+        email: profileForm.businessEmail.trim() || undefined,
         phone: profileForm.phone.trim() || undefined,
         allow_global_sip_fallback: profileForm.allowGlobalSipFallback,
-        sip_login_prefix: profileForm.sipLoginPrefix.trim(),
         call_enabled: callEnabled,
         instant_call: instantCall,
         concurrent_calls: concurrentCalls,
@@ -641,10 +644,9 @@ export default function SettingsPage() {
         }
       }
 
-      if (activeTab === "profile" && (profileForm.ownerName.trim() || profileForm.email.trim())) {
+      if (activeTab === "profile" && profileForm.ownerName.trim()) {
         await api.settings.updateProfile({
-          full_name: profileForm.ownerName.trim() || undefined,
-          email: profileForm.email.trim() || undefined,
+          full_name: profileForm.ownerName.trim(),
         });
       }
 
@@ -813,11 +815,11 @@ export default function SettingsPage() {
 
       {/* TAB: PROFILE */}
       {activeTab === "profile" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+          <div className="h-full bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-4">
             <div className="flex items-center gap-2.5 border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
               <span className="w-2.5 h-2.5 rounded-full bg-gradient-primary" />
-              <h2 className="text-base sm:text-lg font-bold text-on-surface">Store Profile</h2>
+              <h2 className="text-base sm:text-lg font-bold text-on-surface">Business Profile</h2>
             </div>
 
             <div className="space-y-4 text-xs sm:text-sm">
@@ -837,32 +839,17 @@ export default function SettingsPage() {
               </div>
 
               <div>
-                <label className="block text-on-surface font-semibold mb-1">
-                  Owner Name
-                </label>
-                <input
-                  type="text"
-                  value={profileForm.ownerName}
-                  onChange={(e) => {
-                    setProfileForm({ ...profileForm, ownerName: e.target.value });
-                    setHasChanges(true);
-                  }}
-                  className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
                   <label className="block text-on-surface font-semibold mb-1">
-                    Email
+                    Business Email
                   </label>
                   <input
                     type="email"
-                    value={profileForm.email}
+                    value={profileForm.businessEmail}
                     onChange={(e) => {
-                      setProfileForm({ ...profileForm, email: e.target.value });
+                      setProfileForm({ ...profileForm, businessEmail: e.target.value });
                       setHasChanges(true);
                     }}
+                    placeholder="contact@business.com"
                     className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
                   />
                 </div>
@@ -872,7 +859,7 @@ export default function SettingsPage() {
                   </label>
                   {(() => {
                     const selectedCountryCode =
-                      COUNTRY_CODES.find((c) => profileForm.phone.startsWith(c.code))?.code || "+880";
+                      COUNTRY_CODES.find((c) => profileForm.phone.startsWith(c.code))?.code || "+88";
                     const subscriberNumber = profileForm.phone.startsWith(selectedCountryCode)
                       ? profileForm.phone.slice(selectedCountryCode.length)
                       : profileForm.phone;
@@ -907,19 +894,21 @@ export default function SettingsPage() {
                         </div>
                         <input
                           type="tel"
+                          maxLength={11}
+                          inputMode="numeric"
                           value={subscriberNumber}
                           onChange={(e) => {
-                            const newSub = e.target.value.replace(/[^\d\s-]/g, "");
+                            const newSub = e.target.value.replace(/\D/g, "").slice(0, 11);
                             setProfileForm({ ...profileForm, phone: `${selectedCountryCode}${newSub}` });
                             setHasChanges(true);
                           }}
+                          placeholder="017XXXXXXXX"
                           className="w-full bg-transparent px-3 py-2.5 text-xs sm:text-sm text-on-surface font-mono placeholder:text-on-surface-variant/50 focus:outline-none"
                         />
                       </div>
                     );
                   })()}
                 </div>
-              </div>
 
               <div>
                 <label className="block text-on-surface font-semibold mb-1">
@@ -947,10 +936,25 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-4">
+          <div className="h-full bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-4">
             <div className="flex items-center gap-2.5 border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
               <span className="w-2.5 h-2.5 rounded-full bg-gradient-danger" />
-              <h2 className="text-base sm:text-lg font-bold text-on-surface">Password</h2>
+              <h2 className="text-base sm:text-lg font-bold text-on-surface">User Profile</h2>
+            </div>
+
+            <div className="text-xs sm:text-sm">
+              <label className="block text-on-surface font-semibold mb-1">
+                Full Name
+              </label>
+              <input
+                type="text"
+                value={profileForm.ownerName}
+                onChange={(e) => {
+                  setProfileForm({ ...profileForm, ownerName: e.target.value });
+                  setHasChanges(true);
+                }}
+                className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
+              />
             </div>
 
             <form onSubmit={handleRequestPasswordChange} className="space-y-4 text-xs sm:text-sm">
@@ -994,11 +998,6 @@ export default function SettingsPage() {
                   placeholder="Repeat new password"
                   className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-mono text-on-surface focus:outline-none focus:border-[#9a55ff]"
                 />
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-purple-500/10 border border-purple-500/20 text-xs text-[#9a55ff] flex items-center gap-2">
-                <Shield size={18} className="text-[#9a55ff] shrink-0" />
-                <span>Password updates require a 6-digit SMS verification code.</span>
               </div>
 
               <button

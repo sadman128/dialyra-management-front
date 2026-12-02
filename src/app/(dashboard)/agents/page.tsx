@@ -16,6 +16,9 @@ import {
   EyeOff,
   X,
   ChevronDown,
+  Edit3,
+  Power,
+  PowerOff,
 } from "lucide-react";
 
 interface Agent {
@@ -35,48 +38,97 @@ export default function AgentsPage() {
   const { activeBusiness, showToast } = useBusiness();
 
   const [agents, setAgents] = useState<Agent[]>([]);
-  const [departmentOptions, setDepartmentOptions] = useState<string[]>([]);
+  const [departmentOptions, setDepartmentOptions] = useState<Array<{ id: string; name: string }>>([]);
+  const [eligibleUsers, setEligibleUsers] = useState<
+    Array<{ id: number; full_name: string; email: string; already_agent: boolean; agent_id: number | null }>
+  >([]);
+  const [showCreateUser, setShowCreateUser] = useState(false);
+  const [newUserForm, setNewUserForm] = useState({ fullName: "", email: "", password: "" });
+  const [isCreatingUser, setIsCreatingUser] = useState(false);
 
   const loadAgents = useCallback(async () => {
     if (!activeBusiness?.id) {
       setAgents([]);
       setDepartmentOptions([]);
+      setEligibleUsers([]);
       return;
     }
     try {
-      const [items, deptItems] = await Promise.all([
+      const [items, deptItems, userItems, extItems] = await Promise.all([
         api.agents.list(),
         api.departments.list().catch(() => []),
+        api.agents.eligibleUsers().catch(() => []),
+        api.extensions.list().catch(() => []),
       ]);
-      const deptNames = Array.isArray(deptItems)
-        ? deptItems.map((d: any) => String(d.name || "").trim()).filter(Boolean)
+      setEligibleUsers(userItems);
+      const depts = Array.isArray(deptItems)
+        ? deptItems.map((d: any) => ({ id: String(d.id), name: String(d.name || `Department #${d.id}`).trim() }))
         : [];
-      setDepartmentOptions(deptNames);
-      if (deptNames.length > 0) {
+      setDepartmentOptions(depts);
+      const agentDeptMap = new Map<string, { id: string; name: string }>();
+      await Promise.all(
+        depts.map(async (dept) => {
+          try {
+            const rows = await api.departments.listAgents(dept.id);
+            for (const r of Array.isArray(rows) ? rows : []) {
+              const aid = String(r.agent_id ?? r.agent?.id ?? r.id ?? "");
+              if (aid && !agentDeptMap.has(aid)) {
+                agentDeptMap.set(aid, dept);
+              }
+            }
+          } catch {
+            // ignore
+          }
+        })
+      );
+      if (depts.length > 0) {
         setAgentForm((prev) =>
-          deptNames.includes(prev.department) ? prev : { ...prev, department: deptNames[0] }
+          depts.some((d) => d.id === prev.department) ? prev : { ...prev, department: depts[0].id }
         );
       }
       setAgents(
-        items.map((a: any) => {
-          const name = String(a.name || `Agent #${a.id}`);
-          const initials = name
-            .split(" ")
-            .map((n: string) => n[0])
-            .join("")
-            .toUpperCase()
-            .substring(0, 2) || "AG";
-          const rawAvail = String(a.availability_status || a.availability || "available").toLowerCase();
-          const status: Agent["status"] =
-            rawAvail === "busy" ? "Busy" : rawAvail === "offline" || rawAvail === "paused" ? "Offline" : "Available";
-          return {
-            id: String(a.id),
-            name,
-            role: a.metadata?.role || "Support Agent",
-            initials,
-            email: a.email || "",
-            department: a.metadata?.department || "General",
-            extension: String(a.sip_extension || a.extension_id || "—"),
+        [...items]
+          .sort((a: any, b: any) => Number(a.id) - Number(b.id))
+          .map((a: any) => {
+            const name = String(a.name || `Agent #${a.id}`);
+            const initials = name
+              .split(" ")
+              .map((n: string) => n[0])
+              .join("")
+              .toUpperCase()
+              .substring(0, 2) || "AG";
+            const rawAvail = String(a.availability_status || a.availability || "available").toLowerCase();
+            const status: Agent["status"] =
+              rawAvail === "busy" ? "Busy" : rawAvail === "offline" || rawAvail === "paused" ? "Offline" : "Available";
+            const boundExts = (Array.isArray(extItems) ? extItems : [])
+              .filter(
+                (ex: any) =>
+                  ex.is_active !== false &&
+                  ((ex.agent_id && String(ex.agent_id) === String(a.id)) ||
+                    (ex.user_id && a.user_id && String(ex.user_id) === String(a.user_id)))
+              )
+              .map((ex: any) => String(ex.extension || ex.extension_number || ""))
+              .filter(Boolean);
+            const fallbackExts = Array.isArray(a.extensions)
+              ? a.extensions
+                  .filter((ex: any) => ex.is_active !== false)
+                  .map((ex: any) => String(ex.extension || ""))
+                  .filter(Boolean)
+              : [];
+            const allBoundExts = boundExts.length > 0 ? boundExts : fallbackExts;
+            return {
+              id: String(a.id),
+              name,
+              role: a.metadata?.role || "Support Agent",
+              initials,
+              email: a.email || "",
+              phone: a.phone || "",
+              maxConcurrentCalls: Number(a.max_concurrent_calls ?? 1),
+              accountStatus: String(a.status || "active").toLowerCase(),
+              rawAvailability: rawAvail,
+              departmentId: agentDeptMap.get(String(a.id))?.id || "",
+              department: agentDeptMap.get(String(a.id))?.name || "Unassigned",
+              extension: allBoundExts.length > 0 ? allBoundExts.join(", ") : String(a.sip_extension || a.extension_id || "—"),
             status,
             sipUser: a.sip_username || `agent_${a.id}`,
             sipSecret: a.sip_secret || "Managed by Main Engine",
@@ -116,14 +168,21 @@ export default function AgentsPage() {
 
   // New Agent Form
   const [agentForm, setAgentForm] = useState({
+    userId: "",
     name: "",
     email: "",
+    phone: "",
     role: "Support Agent",
     department: "Customer Support",
-    extension: "104",
+    extension: "",
+    maxConcurrentCalls: 1,
   });
 
-  const filteredAgents = agents.filter(
+  const [showNonActiveAgents, setShowNonActiveAgents] = useState(false);
+  const activeAgents = agents.filter((a: any) => (a.accountStatus || "active") === "active");
+  const nonActiveAgents = agents.filter((a: any) => (a.accountStatus || "active") !== "active");
+
+  const filteredAgents = activeAgents.filter(
     (a) => filterStatus === "all" || a.status === filterStatus
   );
 
@@ -141,18 +200,22 @@ export default function AgentsPage() {
   const [busyAgentId, setBusyAgentId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleToggleStatus = async (id: string) => {
+  const handleChangeAvailability = async (
+    id: string,
+    apiStatus: "available" | "busy" | "offline" | "paused" | "after_call_work"
+  ) => {
     if (busyAgentId === id) return;
     const current = agents.find((a) => a.id === id);
     if (!current) return;
-    const nextStatus: Agent["status"] =
-      current.status === "Available" ? "Busy" : current.status === "Busy" ? "Offline" : "Available";
-    const apiStatus = nextStatus.toLowerCase() as "available" | "busy" | "offline";
+    const uiStatus: Agent["status"] =
+      apiStatus === "busy" ? "Busy" : apiStatus === "offline" || apiStatus === "paused" ? "Offline" : "Available";
     setBusyAgentId(id);
     try {
       await api.agents.setAvailability(id, apiStatus);
-      setAgents((prev) => prev.map((a) => (a.id === id ? { ...a, status: nextStatus } : a)));
-      showToast(`${current.name} is now ${nextStatus}`, "info");
+      setAgents((prev) =>
+        prev.map((a: any) => (a.id === id ? { ...a, status: uiStatus, rawAvailability: apiStatus } : a))
+      );
+      showToast(`${current.name} is now ${apiStatus.replace(/_/g, " ")}`, "info");
     } catch (err: any) {
       showToast(err?.message || "Failed to update agent availability", "error");
     } finally {
@@ -160,26 +223,146 @@ export default function AgentsPage() {
     }
   };
 
+  const handleToggleAccountStatus = async (ag: any, nextStatus: "active" | "inactive") => {
+    try {
+      await api.agents.update(ag.id, { status: nextStatus });
+      await loadAgents();
+      showToast(
+        nextStatus === "inactive" ? `Agent "${ag.name}" deactivated.` : `Agent "${ag.name}" activated.`,
+        "success"
+      );
+    } catch (err: any) {
+      showToast(err?.message || "Failed to update agent status.", "error");
+    }
+  };
+
+  const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
+  const [initialDeptId, setInitialDeptId] = useState<string>("");
+
+  const openCreateAgentModal = () => {
+    setEditingAgentId(null);
+    setInitialDeptId("");
+    setShowCreateUser(false);
+    setNewUserForm({ fullName: "", email: "", password: "" });
+    const firstAvailable = eligibleUsers.find((u) => !u.already_agent);
+    setAgentForm({
+      userId: firstAvailable ? String(firstAvailable.id) : "",
+      name: firstAvailable?.full_name || "",
+      email: firstAvailable?.email || "",
+      phone: "",
+      role: "Support Agent",
+      department: departmentOptions[0]?.id || "",
+      extension: "",
+      maxConcurrentCalls: 1,
+    });
+    setAddModalOpen(true);
+  };
+
+  const openEditAgentModal = (ag: Agent) => {
+    setEditingAgentId(ag.id);
+    const currentDeptId = String((ag as any).departmentId || "");
+    setInitialDeptId(currentDeptId);
+    setShowCreateUser(false);
+    setAgentForm({
+      userId: "",
+      name: ag.name,
+      email: ag.email,
+      phone: (ag as any).phone || "",
+      role: ag.role,
+      department: currentDeptId,
+      extension: ag.extension === "—" ? "" : ag.extension,
+      maxConcurrentCalls: Number((ag as any).maxConcurrentCalls || 1),
+    });
+    setAddModalOpen(true);
+  };
+
+  const handleCreateAgentUser = async () => {
+    if (isCreatingUser) return;
+    if (!newUserForm.fullName.trim() || !newUserForm.email.trim() || !newUserForm.password) {
+      showToast("Enter full name, email, and password for the new agent user.", "error");
+      return;
+    }
+    setIsCreatingUser(true);
+    try {
+      const res = await api.agents.createUser({
+        full_name: newUserForm.fullName.trim(),
+        email: newUserForm.email.trim(),
+        password: newUserForm.password,
+      });
+      const updatedUsers = await api.agents.eligibleUsers().catch(() => []);
+      setEligibleUsers(updatedUsers);
+      const createdId = res?.user?.id ? String(res.user.id) : "";
+      setAgentForm((prev) => ({
+        ...prev,
+        userId: createdId || prev.userId,
+        name: res?.user?.full_name || newUserForm.fullName.trim(),
+        email: res?.user?.email || newUserForm.email.trim(),
+      }));
+      setShowCreateUser(false);
+      setNewUserForm({ fullName: "", email: "", password: "" });
+      showToast("Agent user account created and selected.", "success");
+    } catch (err: any) {
+      showToast(err?.message || "Failed to create agent user", "error");
+    } finally {
+      setIsCreatingUser(false);
+    }
+  };
+
   const handleAddAgent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting || !agentForm.name.trim()) return;
+    if (!editingAgentId) {
+      if (!agentForm.userId) {
+        showToast("Please select an eligible agent user (or create one).", "error");
+        return;
+      }
+      if (agentForm.extension.trim() && !/^\d{2,16}$/.test(agentForm.extension.trim())) {
+        showToast("SIP Extension must be 2 to 16 digits.", "error");
+        return;
+      }
+    }
     setIsSubmitting(true);
     try {
-      await api.agents.create({
-        name: agentForm.name.trim(),
-        email: agentForm.email.trim() || undefined,
-        sip_extension: agentForm.extension,
-        availability_status: "available",
-        metadata: {
-          role: agentForm.role,
-          department: agentForm.department,
-        },
-      });
+      if (editingAgentId) {
+        await api.agents.update(editingAgentId, {
+          name: agentForm.name.trim(),
+          phone: agentForm.phone.trim() || undefined,
+          max_concurrent_calls: Math.min(20, Math.max(1, Number(agentForm.maxConcurrentCalls) || 1)),
+        } as any);
+        if (agentForm.department !== initialDeptId) {
+          if (initialDeptId) {
+            await api.departments.removeAgent(initialDeptId, Number(editingAgentId)).catch(() => {});
+          }
+          if (agentForm.department) {
+            await api.departments.addAgent(agentForm.department, Number(editingAgentId));
+          }
+        }
+        showToast(`Agent "${agentForm.name.trim()}" updated`, "success");
+      } else {
+        const created: any = await api.agents.create({
+          user_id: Number(agentForm.userId),
+          name: agentForm.name.trim(),
+          email: agentForm.email.trim() || undefined,
+          phone: agentForm.phone.trim() || undefined,
+          sip_extension: agentForm.extension.trim() || undefined,
+          max_concurrent_calls: Math.min(20, Math.max(1, Number(agentForm.maxConcurrentCalls) || 1)),
+          availability_status: "offline",
+          metadata: {
+            role: agentForm.role,
+            department: departmentOptions.find((d) => d.id === agentForm.department)?.name || "",
+          },
+        } as any);
+        const createdAgentId = Number(created?.id || created?.agent_id);
+        if (agentForm.department && createdAgentId) {
+          await api.departments.addAgent(agentForm.department, createdAgentId);
+        }
+        showToast(`Agent "${agentForm.name.trim()}" registered`, "success");
+      }
       await loadAgents();
       setAddModalOpen(false);
-      showToast(`Agent "${agentForm.name.trim()}" registered`, "success");
+      setEditingAgentId(null);
     } catch (err: any) {
-      showToast(err?.message || "Failed to add agent", "error");
+      showToast(err?.message || "Failed to save agent", "error");
     } finally {
       setIsSubmitting(false);
     }
@@ -213,7 +396,7 @@ export default function AgentsPage() {
         </h1>
 
         <button
-          onClick={() => setAddModalOpen(true)}
+          onClick={openCreateAgentModal}
           className="btn-gradient-primary text-white text-xs sm:text-sm px-4 py-2.5 rounded-full inline-flex items-center gap-2 font-bold shadow-md hover:shadow-lg active:scale-95 transition-all cursor-pointer"
           type="button"
         >
@@ -333,31 +516,25 @@ export default function AgentsPage() {
                     Ext #{ag.extension}
                   </td>
                   <td className="py-4 px-5">
-                    <button
-                      onClick={() => handleToggleStatus(ag.id)}
-                      className="cursor-pointer transition-transform active:scale-95 inline-flex items-center"
-                      title="Click to toggle status"
-                      type="button"
-                    >
-                      {ag.status === "Available" && (
-                        <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-emerald-500">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                          <span>Available</span>
+                    {(() => {
+                      const raw = ((ag as any).rawAvailability || ag.status.toLowerCase()) as string;
+                      const badge =
+                        raw === "available"
+                          ? { label: "Available", dot: "bg-emerald-500", text: "text-emerald-600 dark:text-emerald-400" }
+                          : raw === "busy"
+                          ? { label: "Busy", dot: "bg-amber-500", text: "text-amber-600 dark:text-amber-400" }
+                          : raw === "paused"
+                          ? { label: "Paused", dot: "bg-sky-500", text: "text-sky-600 dark:text-sky-400" }
+                          : raw === "after_call_work"
+                          ? { label: "After Call Work", dot: "bg-purple-500", text: "text-purple-600 dark:text-purple-400" }
+                          : { label: "Offline", dot: "bg-zinc-400", text: "text-on-surface-variant" };
+                      return (
+                        <span className={`inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold ${badge.text}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${badge.dot}`} />
+                          <span>{badge.label}</span>
                         </span>
-                      )}
-                      {ag.status === "Busy" && (
-                        <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-amber-500">
-                          <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                          <span>Busy</span>
-                        </span>
-                      )}
-                      {ag.status === "Offline" && (
-                        <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-on-surface-variant">
-                          <span className="w-1.5 h-1.5 rounded-full bg-gray-400" />
-                          <span>Offline</span>
-                        </span>
-                      )}
-                    </button>
+                      );
+                    })()}
                   </td>
                   <td className="py-4 px-5">
                     <button
@@ -370,21 +547,113 @@ export default function AgentsPage() {
                     </button>
                   </td>
                   <td className="py-4 px-5 text-right">
-                    <button
-                      onClick={() => setAgentToDelete(ag)}
-                      className="p-1.5 rounded-lg text-on-surface-variant hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
-                      title="Delete Agent"
-                      aria-label="Delete Agent"
-                      type="button"
-                    >
-                      <Trash2 size={15} />
-                    </button>
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        onClick={() => openEditAgentModal(ag)}
+                        className="p-1.5 rounded-lg text-on-surface-variant hover:text-[#9a55ff] hover:bg-purple-500/10 transition cursor-pointer"
+                        title="Edit Agent"
+                        aria-label="Edit Agent"
+                        type="button"
+                      >
+                        <Edit3 size={15} />
+                      </button>
+                      <button
+                        onClick={() => handleToggleAccountStatus(ag, "inactive")}
+                        className="p-1.5 rounded-lg text-on-surface-variant hover:text-amber-500 hover:bg-amber-500/10 transition cursor-pointer"
+                        title="Deactivate Agent"
+                        aria-label="Deactivate Agent"
+                        type="button"
+                      >
+                        <PowerOff size={15} />
+                      </button>
+                      <button
+                        onClick={() => setAgentToDelete(ag)}
+                        className="p-1.5 rounded-lg text-on-surface-variant hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
+                        title="Delete Agent"
+                        aria-label="Delete Agent"
+                        type="button"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Non-Active Agents Toggle & Table */}
+      <div className="space-y-3">
+        <button
+          type="button"
+          onClick={() => setShowNonActiveAgents((prev) => !prev)}
+          className="text-xs font-semibold text-on-surface-variant hover:text-on-surface hover:underline underline-offset-4 transition-colors cursor-pointer"
+        >
+          {showNonActiveAgents
+            ? `Hide Non-Active Agents (${nonActiveAgents.length})`
+            : `Show Non-Active Agents (${nonActiveAgents.length})`}
+        </button>
+
+        {showNonActiveAgents && (
+          <div className="bg-white dark:bg-[#121215] rounded-2xl border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm overflow-hidden">
+            <div className="px-5 py-3 border-b border-outline-variant/20 bg-surface-container-low/50">
+              <h2 className="text-sm font-bold text-on-surface">
+                Non-Active Agents ({nonActiveAgents.length})
+              </h2>
+            </div>
+            {nonActiveAgents.length === 0 ? (
+              <p className="px-5 py-4 text-xs text-on-surface-variant">No inactive, suspended, or deleted agents.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse" style={{ minWidth: "560px" }}>
+                  <thead>
+                    <tr className="bg-surface-container-low/80 text-on-surface-variant text-xs font-semibold border-b border-outline-variant/20">
+                      <th className="px-5 py-3">Agent</th>
+                      <th className="px-5 py-3">Extension</th>
+                      <th className="px-5 py-3">Status</th>
+                      <th className="px-5 py-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-outline-variant/15 text-sm text-on-surface">
+                    {nonActiveAgents.map((ag: any) => (
+                      <tr key={ag.id} className="hover:bg-surface-container-low/40 transition-colors">
+                        <td className="px-5 py-3 font-bold text-on-surface">{ag.name}</td>
+                        <td className="px-5 py-3 font-mono text-xs text-on-surface-variant">#{ag.extension}</td>
+                        <td className="px-5 py-3">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface capitalize">
+                            <span
+                              className={`w-2 h-2 rounded-full ${
+                                ag.accountStatus === "inactive" ? "bg-amber-500" : "bg-zinc-400"
+                              }`}
+                            />
+                            <span>{ag.accountStatus}</span>
+                          </span>
+                        </td>
+                        <td className="px-5 py-3 text-right">
+                          {ag.accountStatus === "inactive" || ag.accountStatus === "suspended" ? (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleAccountStatus(ag, "active")}
+                              className="p-1.5 rounded-lg text-on-surface-variant hover:text-emerald-500 hover:bg-emerald-500/10 transition cursor-pointer"
+                              title="Activate Agent"
+                              aria-label="Activate Agent"
+                            >
+                              <Power size={15} />
+                            </button>
+                          ) : (
+                            <span className="text-xs text-on-surface-variant">Deleted</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Add Agent Modal */}
@@ -398,7 +667,7 @@ export default function AgentsPage() {
           <div className="bg-white dark:bg-[#18181b] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-outline-variant/30 dark:border-zinc-800 space-y-4">
             <div className="flex items-center justify-between border-b border-outline-variant/20 pb-3">
               <h3 className="text-lg font-bold text-on-surface">
-                Register Agent
+                {editingAgentId ? "Edit Agent" : "Register Agent"}
               </h3>
               <button
                 onClick={() => setAddModalOpen(false)}
@@ -409,6 +678,82 @@ export default function AgentsPage() {
             </div>
 
             <form onSubmit={handleAddAgent} className="space-y-4 text-xs sm:text-sm">
+              {!editingAgentId && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-on-surface font-semibold">
+                      User Account (Agent Member)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateUser(!showCreateUser)}
+                      className="text-xs font-bold text-[#9a55ff] hover:underline cursor-pointer"
+                    >
+                      {showCreateUser ? "Select Existing User" : "+ Create New Agent User"}
+                    </button>
+                  </div>
+
+                  {showCreateUser ? (
+                    <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant/30 space-y-2.5">
+                      <input
+                        type="text"
+                        value={newUserForm.fullName}
+                        onChange={(e) => setNewUserForm({ ...newUserForm, fullName: e.target.value })}
+                        placeholder="User Full Name"
+                        className="w-full bg-white dark:bg-[#18181b] border border-outline-variant/30 rounded-lg p-2 text-xs font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                      />
+                      <input
+                        type="email"
+                        value={newUserForm.email}
+                        onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })}
+                        placeholder="user@example.com"
+                        className="w-full bg-white dark:bg-[#18181b] border border-outline-variant/30 rounded-lg p-2 text-xs font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                      />
+                      <input
+                        type="password"
+                        value={newUserForm.password}
+                        onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
+                        placeholder="Password (min 8 chars, letter + number)"
+                        className="w-full bg-white dark:bg-[#18181b] border border-outline-variant/30 rounded-lg p-2 text-xs font-mono text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                      />
+                      <button
+                        type="button"
+                        disabled={isCreatingUser}
+                        onClick={handleCreateAgentUser}
+                        className="w-full py-1.5 rounded-lg bg-[#9a55ff] text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                      >
+                        {isCreatingUser ? "Creating User..." : "Create & Select User"}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="relative">
+                      <select
+                        required
+                        value={agentForm.userId}
+                        onChange={(e) => {
+                          const selected = eligibleUsers.find((u) => String(u.id) === e.target.value);
+                          setAgentForm({
+                            ...agentForm,
+                            userId: e.target.value,
+                            name: selected?.full_name || agentForm.name,
+                            email: selected?.email || agentForm.email,
+                          });
+                        }}
+                        className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] appearance-none pr-8 cursor-pointer"
+                      >
+                        <option value="">Select eligible agent user...</option>
+                        {eligibleUsers.map((u) => (
+                          <option key={u.id} value={String(u.id)} disabled={u.already_agent}>
+                            {u.full_name} ({u.email}) — #{u.id}{u.already_agent ? " (Already Bound)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none" />
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div>
                 <label className="block text-on-surface font-semibold mb-1">
                   Full Name
@@ -423,39 +768,61 @@ export default function AgentsPage() {
                 />
               </div>
 
-              <div>
-                <label className="block text-on-surface font-semibold mb-1">
-                  Email Address
-                </label>
-                <input
-                  type="email"
-                  value={agentForm.email}
-                  onChange={(e) => setAgentForm({ ...agentForm, email: e.target.value })}
-                  placeholder="farhan@store.com"
-                  className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-on-surface font-semibold mb-1">
+                    Email Address
+                  </label>
+                  <input
+                    type="email"
+                    disabled={!!editingAgentId}
+                    value={agentForm.email}
+                    onChange={(e) => setAgentForm({ ...agentForm, email: e.target.value })}
+                    placeholder="farhan@store.com"
+                    className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] disabled:opacity-60"
+                  />
+                </div>
+                <div>
+                  <label className="block text-on-surface font-semibold mb-1">
+                    Phone
+                  </label>
+                  <input
+                    type="tel"
+                    maxLength={14}
+                    value={agentForm.phone}
+                    onChange={(e) => setAgentForm({ ...agentForm, phone: e.target.value.replace(/[^\d+]/g, "") })}
+                    placeholder="+88017XXXXXXXX"
+                    className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-mono text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-on-surface font-semibold mb-1">
-                    Role
+                    SIP Extension <span className="text-on-surface-variant font-normal">(optional)</span>
                   </label>
                   <input
                     type="text"
-                    value={agentForm.role}
-                    onChange={(e) => setAgentForm({ ...agentForm, role: e.target.value })}
-                    className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                    maxLength={16}
+                    inputMode="numeric"
+                    disabled={!!editingAgentId}
+                    value={agentForm.extension}
+                    onChange={(e) => setAgentForm({ ...agentForm, extension: e.target.value.replace(/\D/g, "") })}
+                    placeholder="e.g. 1001"
+                    className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-mono text-on-surface focus:outline-none focus:border-[#9a55ff] disabled:opacity-60"
                   />
                 </div>
                 <div>
                   <label className="block text-on-surface font-semibold mb-1">
-                    Extension
+                    Max Concurrent Calls
                   </label>
                   <input
-                    type="text"
-                    value={agentForm.extension}
-                    onChange={(e) => setAgentForm({ ...agentForm, extension: e.target.value })}
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={agentForm.maxConcurrentCalls}
+                    onChange={(e) => setAgentForm({ ...agentForm, maxConcurrentCalls: Number(e.target.value) || 1 })}
                     className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-mono text-on-surface focus:outline-none focus:border-[#9a55ff]"
                   />
                 </div>
@@ -471,12 +838,10 @@ export default function AgentsPage() {
                     onChange={(e) => setAgentForm({ ...agentForm, department: e.target.value })}
                     className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] appearance-none pr-8 cursor-pointer"
                   >
-                    {(departmentOptions.length > 0
-                      ? departmentOptions
-                      : ["Customer Support", "Order Escalations"]
-                    ).map((deptName) => (
-                      <option key={deptName} value={deptName}>
-                        {deptName}
+                    <option value="">Unassigned</option>
+                    {departmentOptions.map((dept) => (
+                      <option key={dept.id} value={dept.id}>
+                        {dept.name}
                       </option>
                     ))}
                   </select>
@@ -487,7 +852,7 @@ export default function AgentsPage() {
               <div className="pt-2 flex justify-end gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setAddModalOpen(false)}
+                  onClick={() => { setAddModalOpen(false); setEditingAgentId(null); }}
                   className="px-4 py-2 rounded-full border border-outline-variant/30 text-on-surface hover:bg-surface-container font-semibold text-xs cursor-pointer"
                 >
                   Cancel
@@ -497,7 +862,7 @@ export default function AgentsPage() {
                   disabled={isSubmitting}
                   className="btn-gradient-primary text-white font-bold text-xs px-5 py-2 rounded-full shadow-md hover:shadow-lg transition cursor-pointer disabled:opacity-50"
                 >
-                  {isSubmitting ? "Registering..." : "Register Agent"}
+                  {isSubmitting ? "Saving..." : editingAgentId ? "Save Changes" : "Register Agent"}
                 </button>
               </div>
             </form>
