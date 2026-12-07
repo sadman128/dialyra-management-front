@@ -414,30 +414,29 @@ export interface OrderItem {
 
 export function getAccessToken(): string | null {
   return typeof window !== "undefined"
-    ? localStorage.getItem("dialyra_access_token") || localStorage.getItem("dialyra_token")
+    ? localStorage.getItem("access_token")
     : null;
 }
 
 export function getRefreshToken(): string | null {
   return typeof window !== "undefined"
-    ? localStorage.getItem("dialyra_refresh_token")
+    ? localStorage.getItem("refresh_token")
     : null;
 }
 
 export function setAuthTokens(accessToken: string, refreshToken?: string | null) {
   if (typeof window === "undefined") return;
-  localStorage.setItem("dialyra_access_token", accessToken);
-  localStorage.setItem("dialyra_token", accessToken);
+  localStorage.setItem("access_token", accessToken);
   if (refreshToken) {
-    localStorage.setItem("dialyra_refresh_token", refreshToken);
+    localStorage.setItem("refresh_token", refreshToken);
   }
 }
 
 export function clearAuthTokens() {
   if (typeof window === "undefined") return;
-  localStorage.removeItem("dialyra_access_token");
+  localStorage.removeItem("access_token");
   localStorage.removeItem("dialyra_token");
-  localStorage.removeItem("dialyra_refresh_token");
+  localStorage.removeItem("refresh_token");
   localStorage.removeItem("dialyra_user");
   localStorage.removeItem("dialyra_active_business_id");
 }
@@ -538,6 +537,10 @@ export async function apiClient<T>(
       body = JSON.stringify(body);
     } else if (typeof body === "string" && !headers["Content-Type"]) {
       headers["Content-Type"] = "application/json";
+    }
+
+    if (API_BASE_URL.includes("ngrok")) {
+      headers["ngrok-skip-browser-warning"] = "true";
     }
 
     let res = await fetch(`${API_BASE_URL}${endpoint}`, {
@@ -1059,6 +1062,12 @@ export const api = {
       });
     },
 
+    async regenerateDialyraToken(): Promise<{ success: boolean; dialyra_token: string }> {
+      return request("/api/v1/business-settings/regenerate-dialyra-token", {
+        method: "POST",
+      });
+    },
+
     async changePassword(payload: {
       current_password: string;
       new_password: string;
@@ -1255,13 +1264,13 @@ export const api = {
 
   // 10. Billing & Prepaid Wallet
   billing: {
-    async getMyCredits(): Promise<{
+    async getMyCredits(sync = false): Promise<{
       balance: number;
       balanceFormatted: string;
       currency: string;
       auto_recharge?: boolean;
     }> {
-      return request("/api/v1/billing/my-credits");
+      return request(sync ? "/api/v1/billing/my-credits?sync=1" : "/api/v1/billing/my-credits");
     },
   },
 
@@ -1348,6 +1357,18 @@ export const api = {
 
     async retry(orderId: string | number): Promise<{ success: boolean; queued: boolean; orderId: string }> {
       return request(`/api/v1/orders/${encodeURIComponent(String(orderId))}/retry`, {
+        method: "POST",
+      });
+    },
+
+    async removeFromQueue(orderId: string | number): Promise<{ success: boolean; orderId: string; call_status: string }> {
+      return request(`/api/v1/orders/${encodeURIComponent(String(orderId))}/queue`, {
+        method: "DELETE",
+      });
+    },
+
+    async hangupCall(orderId: string | number): Promise<{ success: boolean; orderId: string; call_id?: string | null; call_status: string }> {
+      return request(`/api/v1/orders/${encodeURIComponent(String(orderId))}/hangup`, {
         method: "POST",
       });
     },

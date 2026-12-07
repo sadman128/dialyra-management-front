@@ -30,7 +30,7 @@ interface BusinessContextType {
   businesses: BusinessStore[];
   activeBusiness: BusinessStore;
   setActiveBusinessId: (id: string) => void;
-  refreshWorkspace: () => Promise<void>;
+  refreshWorkspace: (waitForData?: boolean, syncCredits?: boolean) => Promise<void>;
   refreshCalls: (limit?: number) => Promise<void>;
   calls: CallRecord[];
   allCalls: CallRecord[];
@@ -79,62 +79,79 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
     [globalShowToast]
   );
 
-  const loadBusinessScopedData = useCallback(async () => {
+  const loadBusinessScopedData = useCallback(async (syncCredits = false) => {
     const seq = ++loadSeqRef.current;
-    const [creditsRes, flowsRes, productsRes, callsRes, audioRes, settingsRes] =
-      await Promise.allSettled([
-        api.billing.getMyCredits(),
-        api.flows.list(),
-        api.products.list(),
-        api.calls.list({ limit: 7 }),
-        api.audio.list(),
-        api.settings.get(),
-      ]);
 
-    if (seq !== loadSeqRef.current) return;
-
-    if (settingsRes.status === "fulfilled" && settingsRes.value) {
-      const s = settingsRes.value;
+    const pSettings = api.settings.get().then((s) => {
+      if (seq !== loadSeqRef.current || !s) return;
       if (s.default_flow_id !== undefined && s.default_flow_id !== null) {
         setDefaultFlowIdFromSettings(Number(s.default_flow_id));
       }
-    }
+    }).catch(() => {});
 
-    if (creditsRes.status === "fulfilled" && creditsRes.value) {
-      const bal = Number(creditsRes.value.balance);
+    const pCredits = api.billing.getMyCredits(syncCredits).then((credits) => {
+      if (seq !== loadSeqRef.current || !credits) return;
+      const bal = Number(credits.balance);
       setAccountBalance(!isNaN(bal) ? bal : 0);
-    }
+    }).catch(() => {});
 
-    setFlows(flowsRes.status === "fulfilled" ? flowsRes.value : []);
-    setAllProducts(productsRes.status === "fulfilled" ? productsRes.value : []);
-    if (callsRes.status === "fulfilled") {
-      setAllCalls(callsRes.value.data || []);
-      setCallsTotal(Number(callsRes.value.total ?? (callsRes.value.data || []).length));
-    } else {
+    const pFlows = api.flows.list().then((flows) => {
+      if (seq !== loadSeqRef.current) return;
+      setFlows(flows);
+    }).catch(() => {
+      if (seq === loadSeqRef.current) setFlows([]);
+    });
+
+    const pProducts = api.products.list().then((products) => {
+      if (seq !== loadSeqRef.current) return;
+      setAllProducts(products);
+    }).catch(() => {
+      if (seq === loadSeqRef.current) setAllProducts([]);
+    });
+
+    const pCalls = api.calls.list({ limit: 7 }).then((calls) => {
+      if (seq !== loadSeqRef.current) return;
+      setAllCalls(calls.data || []);
+      setCallsTotal(Number(calls.total ?? (calls.data || []).length));
+    }).catch(() => {
+      if (seq !== loadSeqRef.current) return;
       setAllCalls([]);
       setCallsTotal(0);
-    }
+    });
 
-    if (audioRes.status === "fulfilled") {
+    const pAudio = api.audio.list().then((audio) => {
+      if (seq !== loadSeqRef.current) return;
       setAudioAssets(
-        audioRes.value.map((a) => ({
-          id: String(a.id),
-          name: a.name,
-          category: a.category || "ivr_prompt",
-          durationSec: Number(a.durationSec ?? a.duration ?? 0),
-          fileSizeBytes: Number(a.fileSizeBytes ?? a.file_size ?? 0),
-          fileSizeFormatted: a.fileSizeFormatted || "—",
-          codec: a.codec || "WAV",
-          url: a.url || api.audio.getStreamUrl(a.id),
-          createdAt: a.createdAt || "",
-        }))
+        audio.map((a) => {
+          const sizeBytes = Number(a.fileSizeBytes ?? a.file_size ?? 0);
+          const formattedSize =
+            a.fileSizeFormatted ||
+            (sizeBytes > 0
+              ? sizeBytes >= 1024 * 1024
+                ? `${(sizeBytes / (1024 * 1024)).toFixed(2)} MB`
+                : `${Math.max(1, Math.round(sizeBytes / 1024))} KB`
+              : "—");
+          return {
+            id: String(a.id),
+            name: a.name,
+            category: a.category || "ivr_prompt",
+            durationSec: Number(a.durationSec ?? a.duration ?? 0),
+            fileSizeBytes: sizeBytes,
+            fileSizeFormatted: formattedSize,
+            codec: a.codec || "WAV",
+            url: a.url || api.audio.getStreamUrl(a.id),
+            createdAt: a.createdAt || "",
+          };
+        })
       );
-    } else {
-      setAudioAssets([]);
-    }
+    }).catch(() => {
+      if (seq === loadSeqRef.current) setAudioAssets([]);
+    });
+
+    await Promise.allSettled([pSettings, pCredits, pFlows, pProducts, pCalls, pAudio]);
   }, []);
 
-  const refreshWorkspace = useCallback(async () => {
+  const refreshWorkspace = useCallback(async (waitForData = false, syncCredits = false) => {
     const token = getAccessToken();
     if (!token) {
       setCurrentUser(null);
@@ -168,24 +185,25 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
           allowedIds.length > 0
             ? allList.filter((b) => allowedIds.includes(String(b.id)))
             : allList;
-        const list = [...(scopedList.length > 0 ? scopedList : allList)].sort((a: any, b: any) => {
-          const aInactive = String(a.status || "active").toLowerCase() === "inactive" ? 1 : 0;
-          const bInactive = String(b.status || "active").toLowerCase() === "inactive" ? 1 : 0;
-          if (aInactive !== bInactive) return aInactive - bInactive;
-          return Number(a.id) - Number(b.id);
-        });
+        const list = [...(scopedList.length > 0 ? scopedList : allList)];
         setBusinesses(list);
 
         const isBizActive = (b: any) =>
           String(b?.status || "active").toLowerCase() === "active" && !b?.deleted_at;
-        const chosen = list.find((b) => isBizActive(b)) || list[0];
+        const chosen =
+          (activeBusinessId ? list.find((b) => String(b.id) === String(activeBusinessId) && isBizActive(b)) : null) ||
+          list[0];
 
         if (chosen) {
           setActiveBusinessIdState(chosen.id);
           if (typeof window !== "undefined") {
             localStorage.setItem("dialyra_active_business_id", chosen.id);
           }
-          await loadBusinessScopedData();
+          if (waitForData) {
+            await loadBusinessScopedData(syncCredits);
+          } else {
+            void loadBusinessScopedData(syncCredits);
+          }
         } else {
           setActiveBusinessIdState("");
           if (typeof window !== "undefined") {
@@ -201,7 +219,11 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
         if (serverActiveId && typeof window !== "undefined") {
           setActiveBusinessIdState(serverActiveId);
           localStorage.setItem("dialyra_active_business_id", serverActiveId);
-          await loadBusinessScopedData();
+          if (waitForData) {
+            await loadBusinessScopedData(syncCredits);
+          } else {
+            void loadBusinessScopedData(syncCredits);
+          }
         }
         showToast(
           bizRes.reason?.message || "Failed to load businesses from server.",

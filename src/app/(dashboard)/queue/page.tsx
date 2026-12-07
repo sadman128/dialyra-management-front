@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useBusiness } from "@/context/BusinessContext";
 import { api, formatOrderDisplay } from "@/services/api";
-import { RefreshCw, Clock } from "lucide-react";
+import { RefreshCw, Clock, PhoneOff, XCircle, Loader2 } from "lucide-react";
 
 interface QueueItem {
   id: string;
@@ -38,9 +38,10 @@ function formatQueueStatus(status: string): { label: string; dotClass: string } 
 }
 
 export default function CallQueuePage() {
-  const { activeBusiness, businessFlows } = useBusiness();
+  const { activeBusiness, businessFlows, showToast } = useBusiness();
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [actionItemId, setActionItemId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
 
   const displayedQueue = showAll ? queueItems : queueItems.slice(0, 7);
@@ -106,11 +107,11 @@ export default function CallQueuePage() {
             <thead>
               <tr className="bg-surface-container-low/70 border-b border-outline-variant/20 text-on-surface-variant text-xs font-semibold">
                 <th className="py-3.5 px-5">Order ID</th>
-                <th className="py-3.5 px-5">Ref ID</th>
                 <th className="py-3.5 px-5">Customer</th>
                 <th className="py-3.5 px-5">Flow</th>
                 <th className="py-3.5 px-5">Attempts</th>
                 <th className="py-3.5 px-5">Status</th>
+                <th className="py-3.5 px-5 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-variant/15 text-sm text-on-surface">
@@ -139,9 +140,6 @@ export default function CallQueuePage() {
                         #{item.externalOrderId || item.orderId}
                       </span>
                     </td>
-                    <td className="py-4 px-5 text-xs font-mono font-semibold text-on-surface-variant tabular-nums">
-                      #{item.orderId}
-                    </td>
                     <td className="py-4 px-5">
                       <div className="font-bold text-on-surface">{item.customerName}</div>
                       <div className="text-xs text-on-surface-variant tabular-nums">{item.phone}</div>
@@ -160,6 +158,53 @@ export default function CallQueuePage() {
                         />
                         <span>{statusMeta.label}</span>
                       </span>
+                    </td>
+                    <td className="py-4 px-5 text-right">
+                      {["engaged", "dialing", "calling"].includes(String(item.status || "").toLowerCase()) ? (
+                        <button
+                          type="button"
+                          disabled={actionItemId === item.id}
+                          title="Hangup call"
+                          aria-label={`Hangup call for order #${item.externalOrderId || item.orderId}`}
+                          onClick={async () => {
+                            setActionItemId(item.id);
+                            try {
+                              await api.orders.hangupCall(item.orderId);
+                              setQueueItems((prev) => prev.filter((q) => q.id !== item.id));
+                              showToast(`Hung up call for Order #${item.externalOrderId || item.orderId}`, "info");
+                            } catch (err: any) {
+                              showToast(err?.message || "Failed to hang up call", "error");
+                            } finally {
+                              setActionItemId(null);
+                            }
+                          }}
+                          className="inline-flex p-1.5 text-rose-600 dark:text-rose-400 hover:text-rose-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          {actionItemId === item.id ? <Loader2 size={16} className="animate-spin" /> : <PhoneOff size={16} />}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={actionItemId === item.id}
+                          title="Remove from queue"
+                          aria-label={`Dequeue order #${item.externalOrderId || item.orderId}`}
+                          onClick={async () => {
+                            setActionItemId(item.id);
+                            try {
+                              await api.orders.removeFromQueue(item.orderId);
+                              setQueueItems((prev) => prev.filter((q) => q.id !== item.id));
+                              showToast(`Order #${item.externalOrderId || item.orderId} removed from queue`, "info");
+                            } catch (err: any) {
+                              showToast(err?.message || "Failed to remove from queue", "error");
+                            } finally {
+                              setActionItemId(null);
+                            }
+                          }}
+                          className="inline-flex p-1.5 text-amber-600 dark:text-amber-400 hover:text-amber-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          {actionItemId === item.id ? <Loader2 size={16} className="animate-spin" /> : <XCircle size={16} />}
+                        </button>
+                      )}
                     </td>
                   </tr>
                   );

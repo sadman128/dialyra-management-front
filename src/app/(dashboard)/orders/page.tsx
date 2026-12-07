@@ -8,7 +8,10 @@ import {
   Search,
   RefreshCw,
   PhoneCall,
+  PhoneOff,
   RotateCw,
+  XCircle,
+  Loader2,
   ChevronDown,
 } from "lucide-react";
 
@@ -25,6 +28,7 @@ const STATUS_META: Record<string, { label: string; dotClass: string }> = {
   busy: { label: "Busy", dotClass: "bg-amber-500" },
   failed: { label: "Failed", dotClass: "bg-rose-500" },
   dnc: { label: "DNC Blocked", dotClass: "bg-rose-600" },
+  deleted: { label: "Deleted", dotClass: "bg-zinc-400" },
 };
 
 function getStatusMeta(status: string) {
@@ -228,7 +232,6 @@ export default function OrdersPage() {
             <thead>
               <tr className="bg-surface-container-low/70 border-b border-outline-variant/20 text-on-surface-variant text-xs font-semibold">
                 <th className="py-3.5 px-5">Order ID</th>
-                <th className="py-3.5 px-5">Ref ID</th>
                 <th className="py-3.5 px-5">Customer Name</th>
                 <th className="py-3.5 px-5">Phone</th>
                 <th className="py-3.5 px-5">Address</th>
@@ -240,13 +243,13 @@ export default function OrdersPage() {
             <tbody className="divide-y divide-outline-variant/15 text-sm text-on-surface">
               {isLoading && orders.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-10 px-5 text-center text-on-surface-variant">
+                  <td colSpan={7} className="py-10 px-5 text-center text-on-surface-variant">
                     Loading orders...
                   </td>
                 </tr>
               ) : filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-on-surface-variant font-medium">
+                  <td colSpan={7} className="py-12 text-center text-on-surface-variant font-medium">
                     No orders found.
                   </td>
                 </tr>
@@ -282,10 +285,6 @@ export default function OrdersPage() {
                         </div>
                       </td>
 
-                      <td className="py-4 px-5 text-xs font-mono font-semibold text-on-surface-variant tabular-nums">
-                        #{order.id}
-                      </td>
-
                       <td className="py-4 px-5 font-semibold text-on-surface">
                         {order.customerName}
                       </td>
@@ -302,16 +301,18 @@ export default function OrdersPage() {
                         {canChangeFlow ? (
                           <div className="relative inline-block min-w-[180px]">
                             <select
-                              value={matchedFlow ? order.resolvedFlowId : (defaultFlow?.id || businessFlows[0]?.id || "")}
+                              value={matchedFlow ? order.resolvedFlowId : (defaultFlow?.id || businessFlows.find((f: any) => f.status === "published")?.id || "")}
                               disabled={updatingFlowId === order.id}
                               onChange={(e) => handleFlowChange(order, e.target.value)}
                               className="w-full appearance-none pl-3 pr-8 py-1.5 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                             >
-                              {businessFlows.map((flow) => (
-                                <option key={flow.id} value={flow.id}>
-                                  {flow.name}
-                                </option>
-                              ))}
+                              {businessFlows
+                                .filter((flow: any) => flow.status === "published")
+                                .map((flow) => (
+                                  <option key={flow.id} value={flow.id}>
+                                    {flow.name}
+                                  </option>
+                                ))}
                             </select>
                             <ChevronDown
                               size={13}
@@ -341,20 +342,66 @@ export default function OrdersPage() {
                             type="button"
                             disabled={actionOrderId === order.id}
                             onClick={() => handleCallOrder(order)}
-                            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-sky-500 to-blue-600 text-white text-xs font-bold shadow-xs hover:shadow active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
+                            title="Call customer"
+                            aria-label={`Call order #${order.externalOrderId}`}
+                            className="inline-flex p-1.5 text-sky-600 dark:text-sky-400 hover:text-sky-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                           >
-                            <PhoneCall size={13} />
-                            <span>{actionOrderId === order.id ? "Queuing..." : "Call"}</span>
+                            {actionOrderId === order.id ? <Loader2 size={16} className="animate-spin" /> : <PhoneCall size={16} />}
                           </button>
                         ) : isRetryable ? (
                           <button
                             type="button"
                             disabled={actionOrderId === order.id}
                             onClick={() => handleRetryOrder(order)}
-                            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full btn-gradient-warning text-gray-950 text-xs font-bold shadow-xs hover:shadow active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
+                            title="Retry call"
+                            aria-label={`Retry call for order #${order.externalOrderId}`}
+                            className="inline-flex p-1.5 text-amber-600 dark:text-amber-400 hover:text-amber-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                           >
-                            <RotateCw size={13} />
-                            <span>{actionOrderId === order.id ? "Retrying..." : "Retry"}</span>
+                            {actionOrderId === order.id ? <Loader2 size={16} className="animate-spin" /> : <RotateCw size={16} />}
+                          </button>
+                        ) : statusLower === "calling" || statusLower === "engaged" ? (
+                          <button
+                            type="button"
+                            disabled={actionOrderId === order.id}
+                            title="Hangup call"
+                            aria-label={`Hangup call for order #${order.externalOrderId}`}
+                            onClick={async () => {
+                              setActionOrderId(order.id);
+                              try {
+                                await api.orders.hangupCall(order.id);
+                                await loadOrders();
+                                showToast(`Hung up call for Order #${order.externalOrderId}`, "info");
+                              } catch (err: any) {
+                                showToast(err?.message || "Failed to hang up call", "error");
+                              } finally {
+                                setActionOrderId(null);
+                              }
+                            }}
+                            className="inline-flex p-1.5 text-rose-600 dark:text-rose-400 hover:text-rose-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            {actionOrderId === order.id ? <Loader2 size={16} className="animate-spin" /> : <PhoneOff size={16} />}
+                          </button>
+                        ) : statusLower === "queued" ? (
+                          <button
+                            type="button"
+                            disabled={actionOrderId === order.id}
+                            title="Remove from queue"
+                            aria-label={`Dequeue order #${order.externalOrderId}`}
+                            onClick={async () => {
+                              setActionOrderId(order.id);
+                              try {
+                                await api.orders.removeFromQueue(order.id);
+                                await loadOrders();
+                                showToast(`Order #${order.externalOrderId} removed from queue`, "info");
+                              } catch (err: any) {
+                                showToast(err?.message || "Failed to remove from queue", "error");
+                              } finally {
+                                setActionOrderId(null);
+                              }
+                            }}
+                            className="inline-flex p-1.5 text-amber-600 dark:text-amber-400 hover:text-amber-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            {actionOrderId === order.id ? <Loader2 size={16} className="animate-spin" /> : <XCircle size={16} />}
                           </button>
                         ) : (
                           <span className="text-on-surface-variant/40">—</span>

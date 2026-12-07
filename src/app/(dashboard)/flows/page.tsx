@@ -101,21 +101,7 @@ export default function FlowsPage() {
       dtmfNodes: [],
     }));
 
-  const [restoringId, setRestoringId] = useState<string | null>(null);
   const [showArchivedFlows, setShowArchivedFlows] = useState(false);
-
-  const handleRestoreToDraft = async (flow: FlowItem) => {
-    setRestoringId(flow.id);
-    try {
-      await api.flows.update(flow.id, { status: "draft" });
-      await refreshWorkspace();
-      showToast(`"${flow.name}" restored to draft.`, "success");
-    } catch (err: any) {
-      showToast(err?.message || "Failed to restore flow to draft.", "error");
-    } finally {
-      setRestoringId(null);
-    }
-  };
 
   const currentFlows: FlowItem[] = businessFlows
     .filter((f: any) => f.status !== "archived")
@@ -277,7 +263,7 @@ export default function FlowsPage() {
                                 {flow.name}
                               </span>
                               {flow.isDefault && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25">
+                                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
                                   Default
                                 </span>
@@ -309,7 +295,7 @@ export default function FlowsPage() {
                         </td>
 
                         <td className="px-5 py-3.5">
-                          <span className="font-mono text-xs px-2.5 py-1 rounded-full bg-surface-container-low border border-outline-variant/30 text-on-surface font-medium">
+                          <span className="text-xs text-on-surface-variant font-medium">
                             {flow.rule}
                           </span>
                         </td>
@@ -318,10 +304,11 @@ export default function FlowsPage() {
                           <div className="inline-flex items-center justify-end gap-2">
                             <Link
                               href={`/flows/builder/${flow.id}`}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full btn-gradient-primary text-white text-xs font-bold shadow-2xs hover:shadow transition-all active:scale-95 cursor-pointer"
+                              title="Edit flow"
+                              aria-label={`Edit ${flow.name}`}
+                              className="p-1.5 text-[#9a55ff] hover:text-[#7c3aed] transition-colors cursor-pointer"
                             >
-                              <Edit3 size={12} />
-                              <span>Edit</span>
+                              <Edit3 size={16} />
                             </Link>
                             <button
                               type="button"
@@ -332,12 +319,12 @@ export default function FlowsPage() {
                                 }
                                 setFlowToDelete(flow);
                               }}
-                              disabled={flow.isDefault}
+                              disabled={flow.isDefault || isDeleting}
                               title={flow.isDefault ? "Default flow cannot be deleted" : "Delete flow"}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 text-xs font-bold transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                              aria-label={`Delete ${flow.name}`}
+                              className="p-1.5 text-rose-600 dark:text-rose-400 hover:text-rose-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                             >
-                              <Trash2 size={12} />
-                              <span>Delete</span>
+                              <Trash2 size={16} />
                             </button>
                           </div>
                         </td>
@@ -495,15 +482,14 @@ export default function FlowsPage() {
                       {flow.updated_at ? new Date(flow.updated_at).toLocaleString() : "—"}
                     </td>
                     <td className="px-5 py-3.5 text-right">
-                      <button
-                        type="button"
-                        disabled={restoringId === flow.id}
-                        onClick={() => handleRestoreToDraft(flow)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-purple-500/30 bg-purple-500/10 text-[#9a55ff] hover:bg-purple-500/20 text-xs font-bold transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
+                      <Link
+                        href={`/flows/builder/${flow.id}`}
+                        title="Edit flow"
+                        aria-label={`Edit ${flow.name}`}
+                        className="inline-flex p-1.5 text-[#9a55ff] hover:text-[#7c3aed] transition-colors cursor-pointer"
                       >
-                        <RotateCcw size={12} />
-                        <span>{restoringId === flow.id ? "Restoring..." : "Restore to Draft"}</span>
-                      </button>
+                        <Edit3 size={16} />
+                      </Link>
                     </td>
                   </tr>
                 ))}
@@ -524,6 +510,7 @@ export default function FlowsPage() {
         confirmText={isDeleting ? "Deleting..." : "Delete Flow"}
         variant="danger"
         icon="delete"
+        isLoading={isDeleting}
       />
     </div>
   );

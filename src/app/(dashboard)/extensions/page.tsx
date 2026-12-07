@@ -488,13 +488,14 @@ export default function ExtensionsPage() {
 
               <div>
                 <label className="block text-on-surface font-semibold mb-1">
-                  SIP Password <span className="text-on-surface-variant font-normal">(optional, auto-generated if empty)</span>
+                  SIP Password {!editingExtId && <span className="text-rose-500">*</span>}
                 </label>
                 <input
                   type="password"
+                  required={!editingExtId}
                   value={formData.password}
                   onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                  placeholder="Leave blank to keep or auto-generate"
+                  placeholder={editingExtId ? "Leave blank to keep existing" : "Enter SIP password"}
                   className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-mono text-on-surface focus:outline-none focus:border-[#9a55ff]"
                 />
               </div>

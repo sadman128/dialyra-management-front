@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useBusiness } from "@/context/BusinessContext";
 import { api } from "@/services/api";
+import { COUNTRY_CODES } from "@/lib/constants";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import {
   Wrench,
@@ -21,11 +22,12 @@ import {
 
 export default function TestToolsPage() {
   const { accountBalance, activeBusiness, businessFlows, defaultFlow, showToast } = useBusiness();
-  const [testPhone, setTestPhone] = useState("+880 1720 128825");
+  const [testCountryCode, setTestCountryCode] = useState("+88");
+  const [testPhone, setTestPhone] = useState("");
   const [testFlowId, setTestFlowId] = useState("");
-  const [testCustomerName, setTestCustomerName] = useState("Rahim Uddin");
-  const [testOrderId, setTestOrderId] = useState("TEST-9901");
-  const [testOrderTotal, setTestOrderTotal] = useState("1,500 BDT");
+  const [testCustomerName, setTestCustomerName] = useState("");
+  const [testOrderId, setTestOrderId] = useState("");
+  const [testOrderTotal, setTestOrderTotal] = useState("");
   const [callProgress, setCallProgress] = useState<string[]>([]);
   const [calling, setCalling] = useState(false);
   const [callConfirmOpen, setCallConfirmOpen] = useState(false);
@@ -100,9 +102,10 @@ export default function TestToolsPage() {
   const [webhookLoading, setWebhookLoading] = useState(false);
 
   const handleDialTest = async () => {
-    const cleanPhone = testPhone.replace(/\s+/g, "").trim();
+    const cleanSub = testPhone.replace(/\D/g, "").trim();
+    const cleanPhone = `${testCountryCode}${cleanSub}`;
     const chosenFlowId = testFlowId || defaultFlow?.id || businessFlows[0]?.id || "";
-    if (!cleanPhone) {
+    if (!cleanSub) {
       showToast("Destination phone number is required", "error");
       return;
     }
@@ -110,22 +113,27 @@ export default function TestToolsPage() {
       showToast("No call flow available for this business", "error");
       return;
     }
+    if (!testCustomerName.trim() || !testOrderId.trim() || !testOrderTotal.trim()) {
+      showToast("Customer name, order ID, and order total are all required", "error");
+      return;
+    }
     setCalling(true);
     setCallProgress([
       `POST /api/v1/test-tools/originate`,
-      `Payload: { phone: "${cleanPhone}", flow_id: "${chosenFlowId}", customer_name: "${testCustomerName}", order_total: "${testOrderTotal}" }`,
+      `Payload: { phone: "${cleanPhone}", flow_id: "${chosenFlowId}", customer_name: "${testCustomerName.trim()}", order_id: "${testOrderId.trim()}", order_total: "${testOrderTotal.trim()}" }`,
     ]);
     try {
       const res: any = await api.testTools.originate({
         phone: cleanPhone,
         flow_id: chosenFlowId,
-        customer_name: testCustomerName,
-        order_total: testOrderTotal,
-      });
+        customer_name: testCustomerName.trim(),
+        order_id: testOrderId.trim(),
+        order_total: testOrderTotal.trim(),
+      } as any);
       setCallProgress((p) => [
         ...p,
         `Engine Response: ${JSON.stringify(res)}`,
-        `Test call dispatched successfully for ${testCustomerName} (${cleanPhone}).`,
+        `Test call dispatched successfully for ${testCustomerName.trim()} (${cleanPhone}).`,
       ]);
       showToast("Manual test call originated successfully!", "success");
     } catch (err: any) {
@@ -316,18 +324,31 @@ export default function TestToolsPage() {
                 </label>
                 <span className="text-xs text-on-surface-variant font-mono">E.164 Format</span>
               </div>
-              <div className="relative flex items-center">
-                <span className="absolute left-3 text-on-surface-variant flex items-center gap-1 select-none pointer-events-none">
-                  <PhoneCall size={16} />
-                  <span className="text-xs font-bold px-1.5 py-0.5 rounded-full bg-surface-container text-on-surface">
-                    +880
-                  </span>
-                </span>
+              <div className="flex items-center rounded-xl bg-surface-container-low border border-outline-variant/30 focus-within:ring-2 focus-within:ring-[#9a55ff]/20 transition-all overflow-hidden">
+                <div className="relative shrink-0 border-r border-outline-variant/30">
+                  <select
+                    value={testCountryCode}
+                    onChange={(e) => setTestCountryCode(e.target.value)}
+                    className="bg-transparent pl-3 pr-7 py-2.5 text-xs sm:text-sm font-bold text-on-surface focus:outline-none appearance-none cursor-pointer"
+                    aria-label="Select country code"
+                  >
+                    {COUNTRY_CODES.map((c) => (
+                      <option key={c.code} value={c.code} className="bg-white dark:bg-[#18181b] text-on-surface">
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={13} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-on-surface-variant/70" />
+                </div>
                 <input
                   value={testPhone}
-                  onChange={(e) => setTestPhone(e.target.value)}
-                  className="w-full pl-24 pr-4 py-2.5 bg-surface-container-low rounded-xl text-sm text-on-surface placeholder:text-on-surface-variant/70 focus:bg-white dark:focus:bg-[#18181b] focus:outline-none focus:ring-2 focus:ring-[#9a55ff]/20 transition-all border border-outline-variant/30 font-mono font-bold"
-                  type="text"
+                  maxLength={testCountryCode === "+88" ? 11 : 15}
+                  inputMode="numeric"
+                  required
+                  placeholder={testCountryCode === "+88" ? "017XXXXXXXX" : "Phone number"}
+                  onChange={(e) => setTestPhone(e.target.value.replace(/\D/g, "").slice(0, testCountryCode === "+88" ? 11 : 15))}
+                  className="w-full px-3 py-2.5 bg-transparent text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:outline-none font-mono font-bold"
+                  type="tel"
                 />
               </div>
               <p className="text-xs text-on-surface-variant flex items-center gap-1.5">
@@ -387,8 +408,10 @@ export default function TestToolsPage() {
                   </label>
                   <input
                     type="text"
+                    required
                     value={testCustomerName}
                     onChange={(e) => setTestCustomerName(e.target.value)}
+                    placeholder="e.g. Rahim Uddin"
                     className="w-full bg-white dark:bg-[#18181b] px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-outline-variant/30 dark:border-zinc-800 text-on-surface focus:outline-none focus:border-[#9a55ff]"
                   />
                 </div>
@@ -398,8 +421,10 @@ export default function TestToolsPage() {
                   </label>
                   <input
                     type="text"
+                    required
                     value={testOrderId}
                     onChange={(e) => setTestOrderId(e.target.value)}
+                    placeholder="e.g. ORD-9901"
                     className="w-full bg-white dark:bg-[#18181b] px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-outline-variant/30 dark:border-zinc-800 text-on-surface focus:outline-none focus:border-[#9a55ff] font-mono"
                   />
                 </div>
@@ -409,8 +434,10 @@ export default function TestToolsPage() {
                   </label>
                   <input
                     type="text"
+                    required
                     value={testOrderTotal}
                     onChange={(e) => setTestOrderTotal(e.target.value)}
+                    placeholder="e.g. 1500 BDT"
                     className="w-full bg-white dark:bg-[#18181b] px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-outline-variant/30 dark:border-zinc-800 text-on-surface focus:outline-none focus:border-[#9a55ff]"
                   />
                 </div>
@@ -419,7 +446,13 @@ export default function TestToolsPage() {
 
             {/* Dial Button */}
             <button
-              onClick={() => setCallConfirmOpen(true)}
+              onClick={() => {
+                if (!testPhone.trim() || !(testFlowId || defaultFlow?.id || businessFlows[0]?.id) || !testCustomerName.trim() || !testOrderId.trim() || !testOrderTotal.trim()) {
+                  showToast("Please fill in phone number, call flow, customer name, order ID, and order total.", "error");
+                  return;
+                }
+                setCallConfirmOpen(true);
+              }}
               disabled={calling}
               className="w-full py-3 px-4 rounded-full btn-gradient-primary text-white font-bold text-xs sm:text-sm transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-2 mt-1 active:scale-95 cursor-pointer"
               type="button"
@@ -564,7 +597,7 @@ export default function TestToolsPage() {
           handleDialTest();
         }}
         title="Make Test Call"
-        description={`This will originate a live outbound phone call to ${testPhone} using your active phone line and play "${testFlow}". Real telecom units will be utilized.`}
+        description={`This will originate a live outbound phone call to ${testCountryCode}${testPhone} using your active phone line and play "${testFlow}". Real telecom units will be utilized.`}
         confirmText="Start Call"
         variant="warning"
         icon="phone_in_talk"

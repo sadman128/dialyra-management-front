@@ -226,6 +226,9 @@ export default function SettingsPage() {
   const [callbackSecret, setCallbackSecret] = useState(
     activeBusiness.callback_secret || ""
   );
+  const [dialyraToken, setDialyraToken] = useState("");
+  const [showDialyraToken, setShowDialyraToken] = useState(false);
+  const [regeneratingDialyraToken, setRegeneratingDialyraToken] = useState(false);
   const [regenerateSlugModalOpen, setRegenerateSlugModalOpen] = useState(false);
 
   const [platform, setPlatform] = useState<"woocommerce" | "shopify" | "custom">(
@@ -363,16 +366,18 @@ export default function SettingsPage() {
     }
   };
 
-  const [testCallNumber, setTestCallNumber] = useState("+880 1720 128825");
+  const [testCallCountryCode, setTestCallCountryCode] = useState("+88");
+  const [testCallNumber, setTestCallNumber] = useState("");
   const [testCallFlowId, setTestCallFlowId] = useState("");
-  const [testCallCustomerName, setTestCallCustomerName] = useState("Rahim Uddin");
-  const [testCallOrderTotal, setTestCallOrderTotal] = useState("1,500 BDT");
+  const [testCallCustomerName, setTestCallCustomerName] = useState("");
+  const [testCallOrderTotal, setTestCallOrderTotal] = useState("");
   const [testCallRunning, setTestCallRunning] = useState(false);
   const [testCallLogs, setTestCallLogs] = useState<string[]>([]);
 
   useEffect(() => {
-    if (businessFlows.length > 0 && !businessFlows.some((f) => f.id === testCallFlowId)) {
-      setTestCallFlowId(businessFlows[0].id);
+    const publishedFlows = businessFlows.filter((f: any) => f.status === "published");
+    if (publishedFlows.length > 0 && !publishedFlows.some((f) => f.id === testCallFlowId)) {
+      setTestCallFlowId(publishedFlows[0].id);
     }
   }, [businessFlows, testCallFlowId]);
 
@@ -453,6 +458,7 @@ export default function SettingsPage() {
       setDefaultFlowId(String(s.default_flow_id || "101"));
       setOutboundCallbackUrl(s.callback_url || "");
       setCallbackSecret(s.callback_secret || "");
+      setDialyraToken((s as any).dialyra_token || "");
       setProfileForm((prev) => ({
         ...prev,
         businessName: s.business_name || activeBusiness?.name || prev.businessName,
@@ -1697,6 +1703,68 @@ export default function SettingsPage() {
                 </div>
               </div>
 
+              {/* Per-Business Dialyra Main Engine Token */}
+              <div>
+                <label className="text-on-surface font-semibold text-xs block mb-1.5">
+                  Dialyra Access Token (Per-Business)
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex-1 min-w-[220px] flex items-center gap-2 bg-surface-container-low border border-outline-variant/30 rounded-xl px-3.5 py-2.5">
+                    <span className="font-mono text-xs text-on-surface truncate flex-1">
+                      {dialyraToken
+                        ? showDialyraToken
+                          ? dialyraToken
+                          : `${dialyraToken.slice(0, 12)}••••••••••••`
+                        : "Not generated yet"}
+                    </span>
+                    {dialyraToken && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowDialyraToken(!showDialyraToken)}
+                          className="text-xs font-semibold text-on-surface-variant hover:text-[#9a55ff] cursor-pointer"
+                        >
+                          {showDialyraToken ? "Hide" : "Show"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(dialyraToken);
+                            showToast("Dialyra token copied", "success");
+                          }}
+                          className="text-xs font-semibold text-[#9a55ff] hover:underline cursor-pointer"
+                        >
+                          Copy
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={regeneratingDialyraToken}
+                    onClick={async () => {
+                      setRegeneratingDialyraToken(true);
+                      try {
+                        const res = await api.settings.regenerateDialyraToken();
+                        if (res?.dialyra_token) {
+                          setDialyraToken(res.dialyra_token);
+                          setShowDialyraToken(true);
+                        }
+                        showToast("Dialyra access token generated & saved", "success");
+                      } catch (err: any) {
+                        showToast(err?.message || "Failed to generate Dialyra token", "error");
+                      } finally {
+                        setRegeneratingDialyraToken(false);
+                      }
+                    }}
+                    className="px-4 py-2.5 rounded-full btn-gradient-primary text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition-all active:scale-95 disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    <RefreshCw size={14} className={regeneratingDialyraToken ? "animate-spin" : ""} />
+                    <span>{regeneratingDialyraToken ? "Generating..." : dialyraToken ? "Regenerate Token" : "Generate Token"}</span>
+                  </button>
+                </div>
+              </div>
+
               {/* Platform + Version */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -1943,12 +2011,35 @@ export default function SettingsPage() {
               <label className="text-on-surface-variant text-xs font-semibold block mb-1">
                 Phone
               </label>
-              <input
-                type="tel"
-                value={testCallNumber}
-                onChange={(e) => setTestCallNumber(e.target.value)}
-                className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-mono font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
-              />
+              <div className="flex items-center rounded-xl bg-surface-container-low border border-outline-variant/30 focus-within:border-[#9a55ff] overflow-hidden">
+                <div className="relative shrink-0 border-r border-outline-variant/30">
+                  <select
+                    value={testCallCountryCode}
+                    onChange={(e) => setTestCallCountryCode(e.target.value)}
+                    className="bg-transparent pl-3 pr-7 py-2.5 text-xs sm:text-sm font-semibold text-on-surface focus:outline-none appearance-none cursor-pointer"
+                    aria-label="Select country code"
+                  >
+                    {COUNTRY_CODES.map((c) => (
+                      <option key={c.code} value={c.code} className="bg-white dark:bg-[#18181b] text-on-surface">
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={13} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-on-surface-variant/70" />
+                </div>
+                <input
+                  type="tel"
+                  required
+                  maxLength={testCallCountryCode === "+88" ? 11 : 15}
+                  inputMode="numeric"
+                  value={testCallNumber}
+                  onChange={(e) =>
+                    setTestCallNumber(e.target.value.replace(/\D/g, "").slice(0, testCallCountryCode === "+88" ? 11 : 15))
+                  }
+                  placeholder={testCallCountryCode === "+88" ? "017XXXXXXXX" : "Phone number"}
+                  className="w-full bg-transparent px-3 py-2.5 font-mono font-semibold text-on-surface focus:outline-none"
+                />
+              </div>
             </div>
 
             <div>
@@ -1960,11 +2051,15 @@ export default function SettingsPage() {
                 onChange={(e) => setTestCallFlowId(e.target.value)}
                 className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
               >
-                {businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
-                  <option key={flow.id} value={flow.id}>
-                    {flow.name}
-                  </option>
-                ))}
+                {businessFlows.filter((flow: any) => flow.status === "published").length === 0 ? (
+                  <option value="">No published flows</option>
+                ) : (
+                  businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
+                    <option key={flow.id} value={flow.id}>
+                      {flow.name}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 
@@ -1974,8 +2069,10 @@ export default function SettingsPage() {
               </label>
               <input
                 type="text"
+                required
                 value={testCallCustomerName}
                 onChange={(e) => setTestCallCustomerName(e.target.value)}
+                placeholder="e.g. Rahim Uddin"
                 className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
               />
             </div>
@@ -1986,8 +2083,10 @@ export default function SettingsPage() {
               </label>
               <input
                 type="text"
+                required
                 value={testCallOrderTotal}
                 onChange={(e) => setTestCallOrderTotal(e.target.value)}
+                placeholder="e.g. 1500 BDT"
                 className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
               />
             </div>
@@ -1998,19 +2097,25 @@ export default function SettingsPage() {
               type="button"
               disabled={testCallRunning}
               onClick={async () => {
+                const cleanSub = testCallNumber.replace(/\D/g, "");
+                if (!cleanSub || !testCallFlowId || !testCallCustomerName.trim() || !testCallOrderTotal.trim()) {
+                  showToast("Please fill in phone, published flow, customer name, and order total.", "error");
+                  return;
+                }
+                const fullPhone = `${testCallCountryCode}${cleanSub}`;
                 setTestCallRunning(true);
                 setTestCallLogs([
-                  `[${new Date().toLocaleTimeString()}] Calling ${testCallNumber}`,
+                  `[${new Date().toLocaleTimeString()}] Calling ${fullPhone}`,
                   `[${new Date().toLocaleTimeString()}] Flow: ${
                     businessFlows.find((f) => f.id === testCallFlowId)?.name || testCallFlowId
                   }`,
                 ]);
                 try {
                   const res = await api.testTools.originate({
-                    phone: testCallNumber.replace(/\s+/g, ""),
+                    phone: fullPhone,
                     flow_id: testCallFlowId,
-                    customer_name: testCallCustomerName,
-                    order_total: testCallOrderTotal,
+                    customer_name: testCallCustomerName.trim(),
+                    order_total: testCallOrderTotal.trim(),
                   });
                   setTestCallLogs((prev) => [
                     ...prev,
@@ -2059,7 +2164,7 @@ export default function SettingsPage() {
               onClick={async () => {
                 setRefreshingBalance(true);
                 try {
-                  const res = await api.billing.getMyCredits();
+                  const res = await api.billing.getMyCredits(true);
                   if (!isNaN(res.balance)) setWalletBalance(res.balance);
                   showToast("Balance updated", "success");
                 } catch {

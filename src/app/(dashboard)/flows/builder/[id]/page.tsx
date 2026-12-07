@@ -405,18 +405,6 @@ function MessageAudioConfig({
         <div className="inline-flex items-center p-0.5 rounded-lg bg-surface-container-low border border-outline-variant/30 text-xs">
           <button
             type="button"
-            onClick={() => onMsgTypeChange("Text to Speech")}
-            className={`px-3 py-1 rounded-md font-bold transition flex items-center gap-1.5 cursor-pointer text-xs ${
-              !isAudio
-                ? "bg-white dark:bg-[#251b3b] text-[#9a55ff] shadow-2xs font-extrabold"
-                : "text-on-surface-variant hover:text-on-surface"
-            }`}
-          >
-            <Icon name="record_voice_over" size={14} />
-            <span>Write Text</span>
-          </button>
-          <button
-            type="button"
             onClick={() => {
               onMsgTypeChange("Audio File");
               if (!selectedAudioId && audioAssets.length > 0) {
@@ -431,6 +419,18 @@ function MessageAudioConfig({
           >
             <Icon name="audiotrack" size={14} />
             <span>Select Audio</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onMsgTypeChange("Text to Speech")}
+            className={`px-3 py-1 rounded-md font-bold transition flex items-center gap-1.5 cursor-pointer text-xs ${
+              !isAudio
+                ? "bg-white dark:bg-[#251b3b] text-[#9a55ff] shadow-2xs font-extrabold"
+                : "text-on-surface-variant hover:text-on-surface"
+            }`}
+          >
+            <Icon name="record_voice_over" size={14} />
+            <span>Write Text</span>
           </button>
         </div>
       </div>
@@ -733,7 +733,7 @@ export default function FlowBuilderPage() {
       name: "Main Menu",
       description: "First message customers hear to confirm or cancel order.",
       isStartMenu: true,
-      msgType: "Text to Speech",
+      msgType: "Audio File",
       instructionMsg: "Press 1 to confirm your order, press 2 to cancel.",
       instructionAudioId: "audio-1",
       instructionLang: "English",
@@ -749,7 +749,7 @@ export default function FlowBuilderPage() {
           key: "1",
           businessAction: "Confirm order",
           nextStep: "End Flow",
-          messageType: "Text to Speech",
+          messageType: "Audio File",
           message: "Your order is confirmed. Thank you!",
           audioId: "audio-2",
           language: "English",
@@ -762,7 +762,7 @@ export default function FlowBuilderPage() {
           key: "2",
           businessAction: "Cancel order",
           nextStep: "End Flow",
-          messageType: "Text to Speech",
+          messageType: "Audio File",
           message: "Your order has been cancelled.",
           audioId: "audio-4",
           language: "English",
@@ -771,7 +771,7 @@ export default function FlowBuilderPage() {
           badgeColor: "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300",
         },
       ],
-      invalidMsgType: "Text to Speech",
+      invalidMsgType: "Audio File",
       invalidMsg: "Sorry, that option is not available.",
       invalidAudioId: "audio-2",
       invalidLang: "English",
@@ -779,15 +779,15 @@ export default function FlowBuilderPage() {
       invalidProvider: "Google TTS",
       afterMaxInvalidAction: "Repeat Current Menu",
       timeoutTab: "timeout",
-      timeoutMsgType: "Text to Speech",
+      timeoutMsgType: "Audio File",
       timeoutMsg: "We could not complete this step. Please try again.",
       timeoutAudioId: "audio-4",
       timeoutNextStep: "Repeat Current Menu",
-      transferTimeoutMsgType: "Text to Speech",
+      transferTimeoutMsgType: "Audio File",
       transferTimeoutMsg: "Customer care agent is busy. Please try again shortly.",
       transferTimeoutAudioId: "audio-3",
       transferTimeoutNextStep: "Repeat Current Menu",
-      transferFailedMsgType: "Text to Speech",
+      transferFailedMsgType: "Audio File",
       transferFailedMsg: "Department transfer failed. Returning to menu.",
       transferFailedAudioId: "audio-4",
       transferFailedNextStep: "Repeat Current Menu",
@@ -823,6 +823,8 @@ export default function FlowBuilderPage() {
   const [editMenuProvider, setEditMenuProvider] = useState("Google TTS");
 
   const menuEditorSectionRef = useRef<HTMLElement | null>(null);
+  const simpleDirtyRef = useRef(false);
+  const createdFlowIdRef = useRef<string | null>(null);
 
   // Validation & Publish State
   const [isValidating, setIsValidating] = useState(false);
@@ -832,7 +834,7 @@ export default function FlowBuilderPage() {
   const [showGraphEditor, setShowGraphEditor] = useState(false);
   const [graphNodes, setGraphNodes] = useState<Array<{
     node_key: string;
-    node_type: "play_audio" | "gather_input" | "set_variable" | "transfer_call" | "hangup";
+    node_type: "play_audio" | "say_text" | "gather_input" | "set_variable" | "transfer_call" | "hangup";
     name: string;
     is_start: boolean;
     configText: string;
@@ -899,6 +901,48 @@ export default function FlowBuilderPage() {
             }))
             .filter((e) => e.source_key && e.target_key);
           setGraphEdges(mappedEdges);
+          if (!Array.isArray(remote.menus) || remote.menus.length === 0) {
+            const startMsgNode = remoteNodes.find(
+              (n: any) =>
+                n.node_key === "menu_main_menu_message" ||
+                (n.is_start && (n.node_type === "play_audio" || n.node_type === "say_text"))
+            );
+            setMenus((prev) =>
+              prev.map((m, idx) =>
+                idx === 0
+                  ? {
+                      ...m,
+                      msgType: startMsgNode?.node_type === "say_text" ? "Text to Speech" : "Audio File",
+                      instructionMsg: startMsgNode?.node_type === "say_text" && startMsgNode?.config?.text
+                        ? String(startMsgNode.config.text)
+                        : m.instructionMsg,
+                      instructionLang: startMsgNode?.config?.language === "bn" ? "Bangla" : m.instructionLang,
+                      instructionAudioId: startMsgNode?.config?.audio_asset_id
+                        ? String(startMsgNode.config.audio_asset_id)
+                        : m.instructionAudioId,
+                      dtmfActions: m.dtmfActions.map((act) => {
+                        const actNode = remoteNodes.find(
+                          (n: any) =>
+                            n.node_key === `menu_main_menu_dtmf_${act.key}_play_audio`
+                        );
+                        if (!actNode) return act;
+                        if (actNode.node_type === "say_text") {
+                          return {
+                            ...act,
+                            messageType: "Text to Speech",
+                            message: actNode.config?.text ? String(actNode.config.text) : act.message,
+                            language: actNode.config?.language === "bn" ? "Bangla" : act.language,
+                          };
+                        }
+                        return actNode.config?.audio_asset_id
+                          ? { ...act, messageType: "Audio File", audioId: String(actNode.config.audio_asset_id) }
+                          : act;
+                      }),
+                    }
+                  : m
+              )
+            );
+          }
         }
       } catch (err: any) {
         if (!cancelled) {
@@ -934,6 +978,7 @@ export default function FlowBuilderPage() {
 
   // Helper to update field in currently active menu
   const updateActiveMenu = <K extends keyof FlowMenuNode>(field: K, value: FlowMenuNode[K]) => {
+    simpleDirtyRef.current = true;
     setMenus((prev) =>
       prev.map((m) => (m.id === activeMenu.id ? { ...m, [field]: value } : m))
     );
@@ -941,6 +986,7 @@ export default function FlowBuilderPage() {
 
   // Set designated start menu
   const handleSetStartMenu = (menuId: string) => {
+    simpleDirtyRef.current = true;
     setMenus((prev) =>
       prev.map((m) => ({
         ...m,
@@ -974,6 +1020,7 @@ export default function FlowBuilderPage() {
       return;
     }
 
+    simpleDirtyRef.current = true;
     setMenus((prev) =>
       prev.map((m) => {
         if (m.id === editingMenuId) {
@@ -1026,6 +1073,7 @@ export default function FlowBuilderPage() {
       isStartMenu: false, // Default newly added menu to sub-menu
     };
 
+    simpleDirtyRef.current = true;
     setMenus((prev) => [...prev, newMenuNode]);
     setActiveMenuId(newId);
     setAddMenuModalOpen(false);
@@ -1113,6 +1161,7 @@ export default function FlowBuilderPage() {
       }));
     }
 
+    simpleDirtyRef.current = true;
     setMenus(updatedMenus);
     if (activeMenuId === menuId) {
       setActiveMenuId(updatedMenus[0].id);
@@ -1210,7 +1259,7 @@ export default function FlowBuilderPage() {
   const compileMenusToGraph = () => {
     const compiledNodes: Array<{
       node_key: string;
-      node_type: "play_audio" | "gather_input" | "set_variable" | "transfer_call" | "hangup";
+      node_type: "play_audio" | "say_text" | "gather_input" | "set_variable" | "transfer_call" | "hangup";
       name: string;
       is_start: boolean;
       configText: string;
@@ -1231,15 +1280,40 @@ export default function FlowBuilderPage() {
       const msgKey = `menu_${slug}_message`;
       const gatherKey = `menu_${slug}_gather`;
       const isStart = Boolean(m.isStartMenu || idx === 0);
-      const menuAudioId = Number(String(m.audioId || "").replace(/\D/g, "")) || firstAudioId;
+      const validAudioIds = new Set(audioAssets.map((a) => String(a.id)));
+      const pickValidAudioId = (rawId: any) => {
+        const cleaned = String(rawId || "").replace(/\D/g, "");
+        if (cleaned && validAudioIds.has(cleaned)) return Number(cleaned);
+        return firstAudioId;
+      };
+      const menuAudioId = pickValidAudioId(m.instructionAudioId || m.audioId);
 
-      compiledNodes.push({
-        node_key: msgKey,
-        node_type: "play_audio",
-        name: `${m.name} Message`,
-        is_start: isStart,
-        configText: JSON.stringify({ audio_asset_id: menuAudioId }, null, 2),
-      });
+      if (m.msgType === "Text to Speech") {
+        const lang = String(m.instructionLang || "").toLowerCase();
+        const language = lang === "bn" || lang.includes("bangla") || lang.includes("bengali") ? "bn" : "en";
+        compiledNodes.push({
+          node_key: msgKey,
+          node_type: "say_text",
+          name: `${m.name} Message`,
+          is_start: isStart,
+          configText: JSON.stringify(
+            {
+              text: m.instructionMsg || "",
+              language,
+            },
+            null,
+            2
+          ),
+        });
+      } else {
+        compiledNodes.push({
+          node_key: msgKey,
+          node_type: "play_audio",
+          name: `${m.name} Message`,
+          is_start: isStart,
+          configText: JSON.stringify({ audio_asset_id: menuAudioId }, null, 2),
+        });
+      }
 
       const allowedInputs = (m.dtmfActions || []).map((a: any) => String(a.key));
       compiledNodes.push({
@@ -1342,6 +1416,34 @@ export default function FlowBuilderPage() {
               2
             ),
           });
+          const confirmAudioKey = `menu_${slug}_dtmf_${keyStr}_play_audio`;
+          const actionAudioId = pickValidAudioId(act.audioId || m.instructionAudioId || m.audioId);
+          if (act.messageType === "Text to Speech") {
+            const actLang = String(act.language || "").toLowerCase();
+            const language = actLang === "bn" || actLang.includes("bangla") || actLang.includes("bengali") ? "bn" : "en";
+            compiledNodes.push({
+              node_key: confirmAudioKey,
+              node_type: "say_text",
+              name: `${isConfirm ? "Confirm" : "Cancel"} TTS`,
+              is_start: false,
+              configText: JSON.stringify(
+                {
+                  text: act.message || "",
+                  language,
+                },
+                null,
+                2
+              ),
+            });
+          } else {
+            compiledNodes.push({
+              node_key: confirmAudioKey,
+              node_type: "play_audio",
+              name: `${isConfirm ? "Confirm" : "Cancel"} Audio`,
+              is_start: false,
+              configText: JSON.stringify({ audio_asset_id: actionAudioId }, null, 2),
+            });
+          }
           compiledEdges.push({
             source_key: gatherKey,
             target_key: varKey,
@@ -1351,6 +1453,13 @@ export default function FlowBuilderPage() {
           });
           compiledEdges.push({
             source_key: varKey,
+            target_key: confirmAudioKey,
+            condition_type: "always",
+            condition_value: "",
+            priority: 1,
+          });
+          compiledEdges.push({
+            source_key: confirmAudioKey,
             target_key: endKey,
             condition_type: "always",
             condition_value: "",
@@ -1401,6 +1510,8 @@ export default function FlowBuilderPage() {
     switch (nodeType) {
       case "play_audio":
         return { audio_asset_id: Number((audioAssets[0] as any)?.id || 1) };
+      case "say_text":
+        return { text: "Hello {{customer_name}}, press 1 to confirm or 2 to cancel.", language: "en" };
       case "gather_input":
         return {
           allowed_inputs: ["1", "2"],
@@ -1422,7 +1533,8 @@ export default function FlowBuilderPage() {
   // Auto-sync Simple (Menus) -> Advanced (Nodes & Edges) whenever menus/audio/departments change in Simple mode
   useEffect(() => {
     if (showGraphEditor) return;
-    if (!isNewFlow && graphNodes.length > 0) return;
+    if (!isNewFlow && graphNodes.length > 0 && !simpleDirtyRef.current) return;
+    simpleDirtyRef.current = false;
     const { compiledNodes, compiledEdges } = compileMenusToGraph();
     setGraphNodes(compiledNodes);
     setGraphEdges(compiledEdges);
@@ -1446,12 +1558,18 @@ export default function FlowBuilderPage() {
       menus,
     };
 
-    let targetId = flowIdParam;
-    if (isNewFlow) {
+    let targetId = isNewFlow ? (createdFlowIdRef.current || "") : flowIdParam;
+    if (!targetId) {
       const created = await api.flows.create(flowPayload);
       targetId = String(created?.id ?? created?.flow_id ?? created?.data?.id ?? "");
+      if (targetId) {
+        createdFlowIdRef.current = targetId;
+        if (typeof window !== "undefined") {
+          window.history.replaceState(null, "", `/flows/builder/${targetId}`);
+        }
+      }
     } else {
-      await api.flows.update(flowIdParam, flowPayload);
+      await api.flows.update(targetId, flowPayload);
     }
 
     if (!targetId) {
@@ -1582,12 +1700,15 @@ export default function FlowBuilderPage() {
         menus,
       };
 
-      let targetId = flowIdParam;
-      if (isNewFlow) {
+      let targetId = isNewFlow ? (createdFlowIdRef.current || "") : flowIdParam;
+      if (!targetId) {
         const created = await api.flows.create(flowPayload);
         targetId = String(created?.id ?? created?.flow_id ?? created?.data?.id ?? "");
+        if (targetId) {
+          createdFlowIdRef.current = targetId;
+        }
       } else {
-        await api.flows.update(flowIdParam, flowPayload);
+        await api.flows.update(targetId, flowPayload);
       }
 
       await refreshWorkspace();
@@ -1871,6 +1992,7 @@ export default function FlowBuilderPage() {
                               className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 font-mono text-on-surface"
                             >
                               <option value="play_audio">play_audio</option>
+                              <option value="say_text">say_text</option>
                               <option value="gather_input">gather_input</option>
                               <option value="set_variable">set_variable</option>
                               <option value="transfer_call">transfer_call</option>
@@ -1893,6 +2015,34 @@ export default function FlowBuilderPage() {
                         {/* Typed Node Configuration Fields (No raw JSON) */}
                         {(() => {
                           const cfg = parseNodeConfig(node.configText);
+                          if (node.node_type === "say_text") {
+                            return (
+                              <div className="space-y-2">
+                                <div>
+                                  <label className="block font-semibold text-on-surface-variant mb-1">
+                                    TTS Text
+                                  </label>
+                                  <textarea
+                                    rows={2}
+                                    value={String(cfg.text ?? "")}
+                                    onChange={(e) => updateNodeConfig(idx, { text: e.target.value })}
+                                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 text-on-surface resize-none"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold text-on-surface-variant mb-1">Language</label>
+                                  <select
+                                    value={String(cfg.language ?? "en")}
+                                    onChange={(e) => updateNodeConfig(idx, { language: e.target.value })}
+                                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 text-on-surface"
+                                  >
+                                    <option value="en">English (en)</option>
+                                    <option value="bn">Bangla (bn)</option>
+                                  </select>
+                                </div>
+                              </div>
+                            );
+                          }
                           if (node.node_type === "play_audio") {
                             return (
                               <div>
@@ -1900,8 +2050,8 @@ export default function FlowBuilderPage() {
                                   Audio Asset
                                 </label>
                                 <select
-                                  value={String(cfg.audio_asset_id || "")}
-                                  onChange={(e) => updateNodeConfig(idx, { audio_asset_id: Number(e.target.value) || 1 })}
+                                  value={String(cfg.audio_asset_id ?? "")}
+                                  onChange={(e) => updateNodeConfig(idx, { audio_asset_id: e.target.value ? Number(e.target.value) : undefined })}
                                   className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/30 text-on-surface"
                                 >
                                   <option value="">Select audio asset...</option>
@@ -2289,7 +2439,7 @@ export default function FlowBuilderPage() {
           <section className="bg-surface-container-lowest rounded-2xl p-6 md:p-7 shadow-stitch-card border border-outline-variant/30 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-surface-container">
               <div className="flex items-center gap-2.5">
-                <span className="w-8 h-8 rounded-lg bg-secondary-fixed text-on-secondary-fixed flex items-center justify-center font-bold">
+                <span className="w-8 h-8 rounded-lg bg-purple-500/15 text-[#9a55ff] dark:text-[#c084fc] flex items-center justify-center font-bold">
                   <Icon name="list_alt" size={20} />
                 </span>
                 <div>
@@ -2474,18 +2624,18 @@ export default function FlowBuilderPage() {
           <section className="bg-surface-container-lowest rounded-2xl p-6 md:p-7 shadow-stitch-card border border-outline-variant/30 space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-surface-container">
               <div className="flex items-center gap-2.5">
-                <span className="w-8 h-8 rounded-lg bg-secondary-fixed text-on-secondary-fixed flex items-center justify-center font-bold">
+                <span className="w-8 h-8 rounded-lg bg-purple-500/15 text-[#9a55ff] dark:text-[#c084fc] flex items-center justify-center font-bold">
                   <Icon name="record_voice_over" size={20} />
                 </span>
                 <div>
-                  <h2 className="text-base sm:text-lg font-bold text-on-surface">Greeting Prompt</h2>
+                  <h2 className="text-base sm:text-lg font-bold text-on-surface">Main Menu Message</h2>
                   <p className="text-xs text-on-surface-variant">Voice message played upon entering {activeMenu.name}.</p>
                 </div>
               </div>
             </div>
 
             <MessageAudioConfig
-              label="Spoken Greeting Prompt"
+              label="Main Menu Message"
               sublabel="Write text for TTS synthesis or select an uploaded custom audio file."
               msgType={activeMenu.msgType}
               onMsgTypeChange={(type) => updateActiveMenu("msgType", type)}
@@ -2503,92 +2653,31 @@ export default function FlowBuilderPage() {
               onTogglePlayAudio={toggleAudioPlay}
               ttsExtras={
                 <div className="space-y-3 pt-1">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-on-surface-variant mb-1">
-                        Language
-                      </label>
-                      <div className="relative">
-                        <select
-                          value={activeMenu.instructionLang}
-                          onChange={(e) => updateActiveMenu("instructionLang", e.target.value)}
-                          className="w-full px-3 py-2 pr-8 rounded-xl bg-surface-container-low text-on-surface font-semibold text-xs border border-outline-variant/30 shadow-xs appearance-none"
-                        >
-                          <option value="English">English (en-US)</option>
-                          <option value="Bengali">Bengali (bn-BD)</option>
-                          <option value="Hindi">Hindi (hi-IN)</option>
-                        </select>
-                        <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-on-surface-variant">
-                          <Icon name="expand_more" size={16} />
-                        </div>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-on-surface-variant mb-1">
-                        Voice Model
-                      </label>
-                      <div className="relative">
-                        <select
-                          value={activeMenu.instructionVoice}
-                          onChange={(e) => updateActiveMenu("instructionVoice", e.target.value)}
-                          className="w-full px-3 py-2 pr-8 rounded-xl bg-surface-container-low text-on-surface font-semibold text-xs border border-outline-variant/30 shadow-xs appearance-none"
-                        >
-                          <option value="Standard voice">Standard voice</option>
-                          <option value="Studio Neural2-A">Studio Neural2-A</option>
-                          <option value="Wavenet Female">Wavenet Female</option>
-                        </select>
-                        <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-on-surface-variant">
-                          <Icon name="expand_more" size={16} />
-                        </div>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-on-surface-variant mb-1">
-                        Provider
-                      </label>
-                      <div className="relative">
-                        <select
-                          value={activeMenu.instructionProvider}
-                          onChange={(e) => updateActiveMenu("instructionProvider", e.target.value)}
-                          className="w-full px-3 py-2 pr-8 rounded-xl bg-surface-container-low text-on-surface font-semibold text-xs border border-outline-variant/30 shadow-xs appearance-none"
-                        >
-                          <option value="Google TTS">Google TTS</option>
-                          <option value="Amazon Polly">Amazon Polly</option>
-                          <option value="Azure Speech AI">Azure Speech AI</option>
-                        </select>
-                        <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-on-surface-variant">
-                          <Icon name="expand_more" size={16} />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Audio Test Bar */}
-                  <div className="p-3 rounded-xl bg-surface-container-low flex items-center justify-between border border-outline-variant/20">
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsPlayingInstruction(!isPlayingInstruction);
-                          showToast(
-                            isPlayingInstruction
-                              ? "TTS synthesis preview paused"
-                              : `Synthesizing ${activeMenu.name} prompt`,
-                            "info"
-                          );
-                        }}
-                        className="w-8 h-8 rounded-full bg-primary-container text-on-primary flex items-center justify-center hover:opacity-90 shadow-xs active:scale-95 transition-all cursor-pointer"
+                  <div>
+                    <label className="block text-xs font-semibold text-on-surface-variant mb-1">
+                      Language
+                    </label>
+                    <div className="relative max-w-xs">
+                      <select
+                        value={
+                          String(activeMenu.instructionLang || "").toLowerCase() === "bn" ||
+                          String(activeMenu.instructionLang || "").toLowerCase().includes("bengali") ||
+                          String(activeMenu.instructionLang || "").toLowerCase().includes("bangla")
+                            ? "bn"
+                            : "en"
+                        }
+                        onChange={(e) => updateActiveMenu("instructionLang", e.target.value)}
+                        className="w-full px-3 py-2 pr-8 rounded-xl bg-surface-container-low text-on-surface font-semibold text-xs border border-outline-variant/30 shadow-xs appearance-none cursor-pointer"
                       >
-                        <Icon name={isPlayingInstruction ? "pause" : "play_arrow"} size={18} />
-                      </button>
-                      <span className="text-xs font-semibold text-on-surface">
-                        Synthesize ({activeMenu.instructionLang} / {activeMenu.instructionProvider})
-                      </span>
+                        <option value="en">English (en)</option>
+                        <option value="bn">Bangla (bn)</option>
+                      </select>
+                      <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-on-surface-variant">
+                        <Icon name="expand_more" size={16} />
+                      </div>
                     </div>
-                    <span className="font-mono text-xs text-on-surface-variant">0:06</span>
                   </div>
+
                 </div>
               }
             />
@@ -2926,43 +3015,22 @@ export default function FlowBuilderPage() {
               playingAudioUrl={playingAudioUrl}
               onTogglePlayAudio={toggleAudioPlay}
               ttsExtras={
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <div>
-                    <label className="block text-xs font-semibold text-on-surface-variant mb-1">
-                      Provider &amp; Voice
-                    </label>
-                    <div className="relative">
-                      <select
-                        value={activeMenu.invalidProvider}
-                        onChange={(e) => updateActiveMenu("invalidProvider", e.target.value)}
-                        className="w-full px-3 py-2 pr-8 rounded-xl bg-surface-container-low text-on-surface font-semibold text-xs border border-outline-variant/30 shadow-xs appearance-none"
-                      >
-                        <option value="Google TTS">Google TTS / Standard voice</option>
-                        <option value="Amazon Polly">Amazon Polly / Neural</option>
-                      </select>
-                      <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-on-surface-variant">
-                        <Icon name="expand_more" size={16} />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-on-surface-variant mb-1">
-                      After Max Invalid Retry Action
-                    </label>
-                    <div className="relative">
-                      <select
-                        value={activeMenu.afterMaxInvalidAction}
-                        onChange={(e) => updateActiveMenu("afterMaxInvalidAction", e.target.value)}
-                        className="w-full px-3 py-2 pr-8 rounded-xl bg-surface-container-low text-on-surface font-semibold text-xs border border-outline-variant/30 shadow-xs appearance-none"
-                      >
-                        <option value="Repeat Current Menu">Repeat Current Menu</option>
-                        <option value="End Flow">End Flow (Hang up)</option>
-                        <option value="Transfer to Support (Ext #4001)">Transfer to Support (Ext #4001)</option>
-                      </select>
-                      <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-on-surface-variant">
-                        <Icon name="expand_more" size={16} />
-                      </div>
+                <div className="pt-1">
+                  <label className="block text-xs font-semibold text-on-surface-variant mb-1">
+                    After Max Invalid Retry Action
+                  </label>
+                  <div className="relative max-w-xs">
+                    <select
+                      value={activeMenu.afterMaxInvalidAction}
+                      onChange={(e) => updateActiveMenu("afterMaxInvalidAction", e.target.value)}
+                      className="w-full px-3 py-2 pr-8 rounded-xl bg-surface-container-low text-on-surface font-semibold text-xs border border-outline-variant/30 shadow-xs appearance-none"
+                    >
+                      <option value="Repeat Current Menu">Repeat Current Menu</option>
+                      <option value="End Flow">End Flow (Hang up)</option>
+                      <option value="Transfer to Support (Ext #4001)">Transfer to Support (Ext #4001)</option>
+                    </select>
+                    <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-on-surface-variant">
+                      <Icon name="expand_more" size={16} />
                     </div>
                   </div>
                 </div>

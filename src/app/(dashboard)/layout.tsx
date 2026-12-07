@@ -41,8 +41,7 @@ const NAV_ITEMS = [
   { name: "Call queue", href: "/queue", icon: Clock },
   { name: "Call History", href: "/call-history", icon: History },
   { name: "Departments", href: "/departments", icon: Network },
-  { name: "Agents", href: "/agents", icon: Users },
-  { name: "Extensions", href: "/extensions", icon: PhoneCall },
+  { name: "Agents & Extensions", href: "/agents", icon: Users },
   { name: "Audio", href: "/audio", icon: Volume2 },
   { name: "Settings", href: "/settings", icon: Settings },
 ];
@@ -107,7 +106,7 @@ export default function DashboardLayout({
       pendingHrefRef.current = null;
       setIsNavigating(false);
       setNavSettleReady(false);
-    }, 6000);
+    }, 1500);
 
     // Wait until Next.js has actually switched pathname to the clicked route
     const target = pendingHrefRef.current;
@@ -126,12 +125,12 @@ export default function DashboardLayout({
   }, [pathname, isNavigating]);
 
   useEffect(() => {
-    if (isNavigating && navSettleReady && inFlightGets === 0 && !workspaceLoading) {
+    if (isNavigating && navSettleReady && !workspaceLoading) {
       pendingHrefRef.current = null;
       setIsNavigating(false);
       setNavSettleReady(false);
     }
-  }, [isNavigating, navSettleReady, inFlightGets, workspaceLoading]);
+  }, [isNavigating, navSettleReady, workspaceLoading]);
 
   const handleNavClick = (href: string) => {
     if (href !== pathname) {
@@ -229,10 +228,12 @@ export default function DashboardLayout({
   }, []);
 
   const handleSync = async () => {
+    if (syncing) return;
     setSyncing(true);
     try {
-      await refreshWorkspace();
-      showToast("Workspace synchronized", "success");
+      await refreshWorkspace(true, true);
+      router.refresh();
+      showToast("Workspace synchronized with Main Engine", "success");
     } catch (err: any) {
       showToast(err?.message || "Sync failed", "error");
     } finally {
@@ -678,11 +679,11 @@ export default function DashboardLayout({
           {/* Always-rendered transparent loading circle over normal background */}
           <div
             className={`fixed inset-0 lg:left-[280px] top-16 bg-transparent z-30 flex items-center justify-center ${
-              workspaceLoading || isNavigating
+              workspaceLoading || isNavigating || syncing
                 ? "opacity-100"
                 : "opacity-0 pointer-events-none"
             }`}
-            aria-hidden={!(workspaceLoading || isNavigating)}
+            aria-hidden={!(workspaceLoading || isNavigating || syncing)}
           >
             <div
               className="w-10 h-10 rounded-full border-2 border-[#9a55ff] border-t-transparent animate-spin"
@@ -693,7 +694,7 @@ export default function DashboardLayout({
 
           <div
             className={`w-full max-w-full py-6 min-w-0 ${
-              workspaceLoading || isNavigating
+              workspaceLoading || isNavigating || syncing
                 ? "opacity-0 pointer-events-none select-none"
                 : "opacity-100"
             }`}

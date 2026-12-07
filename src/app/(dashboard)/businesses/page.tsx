@@ -336,15 +336,15 @@ export default function BusinessesPage() {
                     <td className="py-3.5 px-5">
                       <div className="flex flex-col gap-1">
                         <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold w-fit ${
+                          className={`inline-flex items-center gap-1.5 text-xs font-semibold w-fit ${
                             biz.allowGlobalSipFallback
-                              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
-                              : "bg-surface-container text-on-surface-variant border border-outline-variant/30"
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-on-surface-variant"
                           }`}
                         >
                           <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              biz.allowGlobalSipFallback ? "bg-emerald-500 animate-pulse" : "bg-gray-400"
+                            className={`w-2 h-2 rounded-full ${
+                              biz.allowGlobalSipFallback ? "bg-emerald-500" : "bg-gray-400"
                             }`}
                           />
                           {biz.allowGlobalSipFallback ? "Global Fallback ON" : "Fallback Disabled"}
@@ -357,14 +357,14 @@ export default function BusinessesPage() {
 
                     {/* 4. Number of Flows */}
                     <td className="py-3.5 px-5">
-                      <span className="inline-flex items-center px-3 py-1 rounded-full bg-surface-container-low text-on-surface font-mono font-bold text-xs border border-outline-variant/30 shadow-2xs">
+                      <span className="font-mono font-semibold text-xs text-on-surface">
                         {flowCount} {flowCount === 1 ? "Flow" : "Flows"}
                       </span>
                     </td>
 
                     {/* 5. Default Flow */}
                     <td className="py-3.5 px-5">
-                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-low border border-outline-variant/30 shadow-2xs">
+                      <div className="inline-flex items-center gap-1.5">
                         <GitBranch size={13} className="text-[#9a55ff] shrink-0" />
                         <span className="text-xs font-semibold text-on-surface truncate max-w-[180px]">
                           {defaultFlowName}
@@ -376,9 +376,9 @@ export default function BusinessesPage() {
                     <td className="py-3.5 px-5 text-right">
                       <div className="inline-flex items-center justify-end gap-2">
                         {isActive ? (
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold select-none">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                            <span>Active Business</span>
+                          <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 text-xs font-semibold select-none">
+                            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                            <span>Active</span>
                           </span>
                         ) : (
                           <button
@@ -400,9 +400,9 @@ export default function BusinessesPage() {
                           }}
                           title="Delete Business"
                           aria-label={`Delete ${biz.name}`}
-                          className="p-2 rounded-full border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition cursor-pointer"
+                          className="p-1.5 text-rose-600 dark:text-rose-400 hover:text-rose-700 transition-colors cursor-pointer"
                         >
-                          <Trash2 size={14} />
+                          <Trash2 size={16} />
                         </button>
                       </div>
                     </td>

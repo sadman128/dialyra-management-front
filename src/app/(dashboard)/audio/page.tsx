@@ -2,7 +2,7 @@
 
 import React, { useState, useRef } from "react";
 import { useBusiness } from "@/context/BusinessContext";
-import { api, AudioAsset, getAccessToken, getActiveBusinessId } from "@/services/api";
+import { api, API_BASE_URL, AudioAsset, getAccessToken, getActiveBusinessId } from "@/services/api";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import {
   Volume2,
@@ -27,8 +27,60 @@ export default function AudioLibraryPage() {
   const [newFileName, setNewFileName] = useState("");
   const [newCategory, setNewCategory] = useState<"ivr_prompt" | "hold_music" | "voicemail">("ivr_prompt");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [playbackTime, setPlaybackTime] = useState(0);
+  const [playbackDuration, setPlaybackDuration] = useState(0);
+
+  // Upload preview & trim state
+  const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
+  const [previewDuration, setPreviewDuration] = useState(0);
+  const [trimStart, setTrimStart] = useState(0);
+  const [trimEnd, setTrimEnd] = useState(0);
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [previewTime, setPreviewTime] = useState(0);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const blobUrlRef = useRef<string | null>(null);
+
+  const formatTime = (sec: number) => {
+    if (!Number.isFinite(sec) || sec < 0) return "0:00";
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${m}:${String(s).padStart(2, "0")}`;
+  };
+
+  React.useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || waveformPeaks.length === 0 || !previewDuration) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const barW = w / waveformPeaks.length;
+    const startRatio = trimStart / previewDuration;
+    const endRatio = trimEnd / previewDuration;
+    const playRatio = previewTime / previewDuration;
+
+    waveformPeaks.forEach((peak, i) => {
+      const ratio = i / waveformPeaks.length;
+      const inRange = ratio >= startRatio && ratio <= endRatio;
+      const played = ratio <= playRatio && inRange;
+      ctx.fillStyle = !inRange ? "#3f3f46" : played ? "#9a55ff" : "#e4e4e7";
+      const barH = Math.max(4, peak * (h - 10));
+      const x = i * barW + 1;
+      const y = (h - barH) / 2;
+      ctx.fillRect(x, y, Math.max(2, barW - 2), barH);
+    });
+
+    // Playhead line
+    const px = Math.max(0, Math.min(w - 2, playRatio * w));
+    ctx.fillStyle = "#6366f1";
+    ctx.fillRect(px, 2, 2, h - 4);
+  }, [waveformPeaks, previewDuration, trimStart, trimEnd, previewTime]);
 
   // Close modals on Escape and cleanup audio on unmount
   React.useEffect(() => {
@@ -63,6 +115,7 @@ export default function AudioLibraryPage() {
     const headers: Record<string, string> = {};
     if (token) headers["Authorization"] = `Bearer ${token}`;
     if (bizId) headers["X-Business-ID"] = bizId;
+    if (API_BASE_URL.includes("ngrok")) headers["ngrok-skip-browser-warning"] = "true";
     const res = await fetch(api.audio.getStreamUrl(id), { headers });
     if (!res.ok) {
       throw new Error(`Audio stream unavailable (HTTP ${res.status})`);
@@ -93,7 +146,14 @@ export default function AudioLibraryPage() {
       blobUrlRef.current = url;
       const audio = new Audio(url);
       audioElRef.current = audio;
-      audio.onended = () => setPlayingId(null);
+      setPlaybackTime(0);
+      setPlaybackDuration(0);
+      audio.onloadedmetadata = () => setPlaybackDuration(audio.duration || 0);
+      audio.ontimeupdate = () => setPlaybackTime(audio.currentTime || 0);
+      audio.onended = () => {
+        setPlayingId(null);
+        setPlaybackTime(0);
+      };
       audio.onerror = () => {
         setPlayingId(null);
         showToast("Browser could not decode audio format", "error");
@@ -133,16 +193,21 @@ export default function AudioLibraryPage() {
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedFile) {
-      showToast("Please select a WAV, MP3, OGG, M4A, or WEBM file to upload.", "error");
+      showToast("Please select a WAV or MP3 file to upload.", "error");
       return;
     }
-    const label = newFileName.trim() || selectedFile.name;
+    const rawBase = newFileName.trim() || selectedFile.name.replace(/\.[^/.]+$/, "");
+    const label = rawBase.replace(/\./g, "").trim() || "audio";
     setUploading(true);
     try {
       const formData = new FormData();
       formData.append("name", label);
       formData.append("category", newCategory);
       formData.append("file", selectedFile);
+      if (previewDuration > 0 && (trimStart > 0.05 || trimEnd < previewDuration - 0.05)) {
+        formData.append("trim_start", trimStart.toFixed(1));
+        formData.append("trim_end", trimEnd.toFixed(1));
+      }
       const created = await api.audio.upload(formData);
       const sizeBytes = Number(created.file_size ?? created.fileSizeBytes ?? selectedFile.size);
       const formattedSize =
@@ -296,30 +361,36 @@ export default function AudioLibraryPage() {
                     </span>
                   </td>
                   <td className="py-4 px-5 font-mono text-xs text-on-surface-variant">
-                    00:{item.durationSec}s
+                    00:{Number(item.durationSec || 0).toFixed(1)}s
                   </td>
                   <td className="py-4 px-5">
                     <div className="flex items-center gap-2.5 bg-surface-container-low px-3 py-1.5 rounded-full w-fit border border-outline-variant/30 shadow-2xs">
                       <button
                         onClick={() => togglePlayback(item.id)}
-                        className="w-7 h-7 rounded-full btn-gradient-primary text-white flex items-center justify-center hover:opacity-90 transition shadow-2xs cursor-pointer"
+                        className="w-7 h-7 rounded-full btn-gradient-primary text-white flex items-center justify-center hover:opacity-90 transition shadow-2xs cursor-pointer shrink-0"
                         type="button"
                       >
                         {playingId === item.id ? <Square size={13} /> : <Play size={13} className="ml-0.5" />}
                       </button>
-                      <div className="flex items-center gap-0.5 h-3.5 w-20">
-                        {[30, 60, 90, 40, 80, 100, 70, 50, 85, 40].map((h, i) => (
-                          <span
-                            key={i}
-                            className={`flex-1 rounded-full transition-all ${
-                              playingId === item.id ? "bg-[#9a55ff] animate-pulse" : "bg-outline-variant"
-                            }`}
-                            style={{ height: `${playingId === item.id ? h : 30}%` }}
-                          />
-                        ))}
-                      </div>
-                      <span className="text-xs font-mono text-on-surface-variant">
-                        0:{item.durationSec}
+                      <input
+                        type="range"
+                        min={0}
+                        max={playingId === item.id && playbackDuration > 0 ? playbackDuration : Math.max(1, Number(item.durationSec) || 1)}
+                        step={0.1}
+                        value={playingId === item.id ? playbackTime : 0}
+                        disabled={playingId !== item.id}
+                        onChange={(e) => {
+                          const t = Number(e.target.value);
+                          setPlaybackTime(t);
+                          if (audioElRef.current) audioElRef.current.currentTime = t;
+                        }}
+                        className="w-28 sm:w-36 accent-[#9a55ff] cursor-pointer disabled:opacity-50"
+                        aria-label="Seek audio"
+                      />
+                      <span className="text-xs font-mono text-on-surface-variant tabular-nums shrink-0">
+                        {playingId === item.id
+                          ? `${formatTime(playbackTime)} / ${formatTime(playbackDuration || Number(item.durationSec) || 0)}`
+                          : `0:00 / ${formatTime(Number(item.durationSec) || 0)}`}
                       </span>
                     </div>
                   </td>
@@ -382,8 +453,8 @@ export default function AudioLibraryPage() {
                   type="text"
                   required
                   value={newFileName}
-                  onChange={(e) => setNewFileName(e.target.value)}
-                  placeholder="e.g. holiday_greeting_2026.wav"
+                  onChange={(e) => setNewFileName(e.target.value.replace(/\./g, ""))}
+                  placeholder="e.g. holiday_greeting_2026"
                   className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
                 />
               </div>
@@ -405,16 +476,189 @@ export default function AudioLibraryPage() {
                 </select>
               </div>
 
+              {selectedFile && previewDuration > 0 && (
+                <div className="p-3.5 rounded-xl bg-surface-container-low border border-outline-variant/30 space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-on-surface">Preview &amp; Crop</span>
+                    <span className="font-mono text-[#9a55ff] font-bold">
+                      {Math.max(0, trimEnd - trimStart).toFixed(1)}s selected
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!previewAudioRef.current) return;
+                        if (previewPlaying) {
+                          previewAudioRef.current.pause();
+                          setPreviewPlaying(false);
+                        } else {
+                          if (previewAudioRef.current.currentTime < trimStart || previewAudioRef.current.currentTime >= trimEnd) {
+                            previewAudioRef.current.currentTime = trimStart;
+                          }
+                          await previewAudioRef.current.play();
+                          setPreviewPlaying(true);
+                        }
+                      }}
+                      className="w-8 h-8 rounded-full btn-gradient-primary text-white flex items-center justify-center shrink-0 hover:opacity-90 cursor-pointer"
+                    >
+                      {previewPlaying ? <Square size={13} /> : <Play size={13} className="ml-0.5" />}
+                    </button>
+                    <input
+                      type="range"
+                      min={trimStart}
+                      max={Math.max(trimStart + 0.1, trimEnd)}
+                      step={0.05}
+                      value={Math.min(trimEnd, Math.max(trimStart, previewTime))}
+                      onChange={(e) => {
+                        const t = Number(e.target.value);
+                        setPreviewTime(t);
+                        if (previewAudioRef.current) previewAudioRef.current.currentTime = t;
+                      }}
+                      className="w-full accent-[#9a55ff] cursor-pointer"
+                      aria-label="Preview cropped audio"
+                    />
+                    <span className="text-[11px] font-mono text-on-surface-variant tabular-nums shrink-0">
+                      {formatTime(Math.max(0, previewTime - trimStart))} / {formatTime(Math.max(0, trimEnd - trimStart))}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 text-[11px] text-on-surface-variant">
+                    <label className="flex flex-col gap-1">
+                      <span className="flex items-center justify-between font-mono font-semibold">
+                        <span>Start (s)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={Math.max(0, trimEnd - 0.1)}
+                          step={0.1}
+                          value={Number(trimStart.toFixed(1))}
+                          onChange={(e) => {
+                            const raw = parseFloat(e.target.value);
+                            if (Number.isNaN(raw)) return;
+                            const v = Math.max(0, Math.min(raw, Math.max(0, trimEnd - 0.1)));
+                            setTrimStart(v);
+                            if (previewAudioRef.current && previewAudioRef.current.currentTime < v) {
+                              previewAudioRef.current.currentTime = v;
+                              setPreviewTime(v);
+                            }
+                          }}
+                          className="w-16 px-1.5 py-0.5 rounded bg-white dark:bg-[#18181b] border border-outline-variant/30 text-right font-mono text-[11px] text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                        />
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={Math.max(0, trimEnd - 0.2)}
+                        step={0.05}
+                        value={trimStart}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setTrimStart(v);
+                          if (previewAudioRef.current && previewAudioRef.current.currentTime < v) {
+                            previewAudioRef.current.currentTime = v;
+                            setPreviewTime(v);
+                          }
+                        }}
+                        className="accent-[#9a55ff] cursor-pointer"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="flex items-center justify-between font-mono font-semibold">
+                        <span>End (s)</span>
+                        <input
+                          type="number"
+                          min={Math.min(previewDuration, trimStart + 0.1)}
+                          max={previewDuration}
+                          step={0.1}
+                          value={Number(trimEnd.toFixed(1))}
+                          onChange={(e) => {
+                            const raw = parseFloat(e.target.value);
+                            if (Number.isNaN(raw)) return;
+                            const v = Math.min(previewDuration, Math.max(raw, Math.min(previewDuration, trimStart + 0.1)));
+                            setTrimEnd(v);
+                          }}
+                          className="w-16 px-1.5 py-0.5 rounded bg-white dark:bg-[#18181b] border border-outline-variant/30 text-right font-mono text-[11px] text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                        />
+                      </span>
+                      <input
+                        type="range"
+                        min={Math.min(previewDuration, trimStart + 0.2)}
+                        max={previewDuration}
+                        step={0.05}
+                        value={trimEnd}
+                        onChange={(e) => setTrimEnd(Number(e.target.value))}
+                        className="accent-[#9a55ff] cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
               <label className="p-6 border-2 border-dashed border-outline-variant rounded-xl text-center flex flex-col items-center justify-center gap-2 bg-surface-container-low/50 cursor-pointer hover:border-[#9a55ff]/60 transition-colors">
                 <input
                   type="file"
-                  accept="audio/*,.wav,.mp3,.ogg,.m4a,.webm"
+                  accept=".wav,.mp3,audio/wav,audio/mpeg"
                   className="hidden"
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const file = e.target.files?.[0] || null;
                     setSelectedFile(file);
-                    if (file && !newFileName.trim()) {
-                      setNewFileName(file.name);
+                    setPreviewPlaying(false);
+                    if (previewAudioRef.current) {
+                      previewAudioRef.current.pause();
+                      previewAudioRef.current = null;
+                    }
+                    if (previewUrlRef.current) {
+                      URL.revokeObjectURL(previewUrlRef.current);
+                      previewUrlRef.current = null;
+                    }
+                    if (!file) {
+                      setWaveformPeaks([]);
+                      setPreviewDuration(0);
+                      return;
+                    }
+                    if (!newFileName.trim()) {
+                      setNewFileName(file.name.replace(/\.[^/.]+$/, "").replace(/\./g, ""));
+                    }
+                    try {
+                      const url = URL.createObjectURL(file);
+                      previewUrlRef.current = url;
+                      const pAudio = new Audio(url);
+                      previewAudioRef.current = pAudio;
+                      pAudio.ontimeupdate = () => {
+                        setPreviewTime(pAudio.currentTime);
+                        if (pAudio.currentTime >= trimEnd && trimEnd > 0) {
+                          pAudio.pause();
+                          setPreviewPlaying(false);
+                        }
+                      };
+                      pAudio.onended = () => setPreviewPlaying(false);
+
+                      const arrayBuf = await file.arrayBuffer();
+                      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+                      const ctx = new AudioCtx();
+                      const decoded = await ctx.decodeAudioData(arrayBuf);
+                      await ctx.close().catch(() => {});
+                      const ch = decoded.getChannelData(0);
+                      const bars = 72;
+                      const step = Math.max(1, Math.floor(ch.length / bars));
+                      const peaks: number[] = [];
+                      for (let i = 0; i < bars; i++) {
+                        let max = 0;
+                        for (let j = 0; j < step; j++) {
+                          const v = Math.abs(ch[i * step + j] || 0);
+                          if (v > max) max = v;
+                        }
+                        peaks.push(Math.max(0.08, Math.min(1, max)));
+                      }
+                      const roundedDur = Math.round(decoded.duration * 10) / 10;
+                      setWaveformPeaks(peaks);
+                      setPreviewDuration(roundedDur);
+                      setTrimStart(0);
+                      setTrimEnd(roundedDur);
+                      setPreviewTime(0);
+                    } catch {
+                      setWaveformPeaks([]);
+                      setPreviewDuration(0);
                     }
                   }}
                 />

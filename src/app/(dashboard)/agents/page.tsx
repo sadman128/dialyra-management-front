@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { useBusiness } from "@/context/BusinessContext";
 import { api } from "@/services/api";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import ExtensionsPage from "../extensions/page";
 import {
   Users,
   Plus,
@@ -37,7 +38,19 @@ interface Agent {
 export default function AgentsPage() {
   const { activeBusiness, showToast } = useBusiness();
 
+  const [activeTab, setActiveTab] = useState<"agents" | "extensions">("agents");
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [availableExtensions, setAvailableExtensions] = useState<
+    Array<{ id: string; number: string; displayName: string; isBound: boolean }>
+  >([]);
+  const [showCreateExt, setShowCreateExt] = useState(false);
+  const [newExtForm, setNewExtForm] = useState({
+    number: "",
+    displayName: "",
+    password: "",
+    transport: "transport-udp",
+    dtmfMode: "rfc4733",
+  });
   const [departmentOptions, setDepartmentOptions] = useState<Array<{ id: string; name: string }>>([]);
   const [eligibleUsers, setEligibleUsers] = useState<
     Array<{ id: number; full_name: string; email: string; already_agent: boolean; agent_id: number | null }>
@@ -61,6 +74,16 @@ export default function AgentsPage() {
         api.extensions.list().catch(() => []),
       ]);
       setEligibleUsers(userItems);
+      setAvailableExtensions(
+        (Array.isArray(extItems) ? extItems : [])
+          .filter((ex: any) => ex.is_active !== false)
+          .map((ex: any) => ({
+            id: String(ex.id),
+            number: String(ex.extension_number || ex.extension || ex.id),
+            displayName: String(ex.display_name || ex.sip_username || ""),
+            isBound: Boolean(ex.agent_id || ex.user_id),
+          }))
+      );
       const depts = Array.isArray(deptItems)
         ? deptItems.map((d: any) => ({ id: String(d.id), name: String(d.name || `Department #${d.id}`).trim() }))
         : [];
@@ -243,6 +266,8 @@ export default function AgentsPage() {
     setEditingAgentId(null);
     setInitialDeptId("");
     setShowCreateUser(false);
+    setShowCreateExt(false);
+    setNewExtForm({ number: "", displayName: "", password: "", transport: "transport-udp", dtmfMode: "rfc4733" });
     setNewUserForm({ fullName: "", email: "", password: "" });
     const firstAvailable = eligibleUsers.find((u) => !u.already_agent);
     setAgentForm({
@@ -316,8 +341,12 @@ export default function AgentsPage() {
         showToast("Please select an eligible agent user (or create one).", "error");
         return;
       }
-      if (agentForm.extension.trim() && !/^\d{2,16}$/.test(agentForm.extension.trim())) {
-        showToast("SIP Extension must be 2 to 16 digits.", "error");
+      if (showCreateExt && !/^\d{2,16}$/.test(newExtForm.number.trim())) {
+        showToast("New SIP Extension number must be 2 to 16 digits.", "error");
+        return;
+      }
+      if (showCreateExt && !newExtForm.password.trim()) {
+        showToast("SIP Password is required for the new extension.", "error");
         return;
       }
     }
@@ -339,12 +368,34 @@ export default function AgentsPage() {
         }
         showToast(`Agent "${agentForm.name.trim()}" updated`, "success");
       } else {
+        let createdExtId: string | null = null;
+        let sipExtNumber: string | undefined = undefined;
+
+        if (showCreateExt) {
+          const extNum = newExtForm.number.trim();
+          const extRes: any = await api.extensions.create({
+            extension: extNum,
+            display_name: newExtForm.displayName.trim() || agentForm.name.trim(),
+            ...(newExtForm.password.trim() ? { password: newExtForm.password.trim() } : {}),
+            transport: newExtForm.transport,
+            dtmf_mode: newExtForm.dtmfMode,
+          } as any);
+          createdExtId = extRes?.id ? String(extRes.id) : null;
+          sipExtNumber = extNum;
+        } else if (agentForm.extension) {
+          const selectedExt = availableExtensions.find((ex) => ex.id === agentForm.extension);
+          if (selectedExt) {
+            createdExtId = selectedExt.id;
+            sipExtNumber = selectedExt.number;
+          }
+        }
+
         const created: any = await api.agents.create({
           user_id: Number(agentForm.userId),
           name: agentForm.name.trim(),
           email: agentForm.email.trim() || undefined,
           phone: agentForm.phone.trim() || undefined,
-          sip_extension: agentForm.extension.trim() || undefined,
+          ...(sipExtNumber ? { sip_extension: sipExtNumber } : {}),
           max_concurrent_calls: Math.min(20, Math.max(1, Number(agentForm.maxConcurrentCalls) || 1)),
           availability_status: "offline",
           metadata: {
@@ -353,6 +404,9 @@ export default function AgentsPage() {
           },
         } as any);
         const createdAgentId = Number(created?.id || created?.agent_id);
+        if (createdExtId && createdAgentId) {
+          await api.extensions.bind(createdExtId, createdAgentId).catch(() => {});
+        }
         if (agentForm.department && createdAgentId) {
           await api.departments.addAgent(agentForm.department, createdAgentId);
         }
@@ -386,6 +440,36 @@ export default function AgentsPage() {
 
   return (
     <div className="flex flex-col w-full space-y-6 pb-16">
+      {/* Top Tabs: Agents | Extensions */}
+      <div className="flex items-center gap-1.5 bg-surface-container-low p-1.5 rounded-full w-fit border border-outline-variant/30">
+        <button
+          type="button"
+          onClick={() => setActiveTab("agents")}
+          className={`px-4 py-1.5 rounded-full text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+            activeTab === "agents"
+              ? "btn-gradient-primary text-white shadow-xs"
+              : "text-on-surface-variant hover:text-on-surface"
+          }`}
+        >
+          Agents
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("extensions")}
+          className={`px-4 py-1.5 rounded-full text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+            activeTab === "extensions"
+              ? "btn-gradient-primary text-white shadow-xs"
+              : "text-on-surface-variant hover:text-on-surface"
+          }`}
+        >
+          Extensions
+        </button>
+      </div>
+
+      {activeTab === "extensions" ? (
+        <ExtensionsPage />
+      ) : (
+        <>
       {/* 1. Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-on-surface flex items-center gap-3">
@@ -657,7 +741,7 @@ export default function AgentsPage() {
           }}
           className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
         >
-          <div className="bg-white dark:bg-[#18181b] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-outline-variant/30 dark:border-zinc-800 space-y-4">
+          <div className="bg-white dark:bg-[#18181b] rounded-2xl max-w-2xl w-full p-6 sm:p-8 max-h-[90vh] overflow-y-auto shadow-2xl border border-outline-variant/30 dark:border-zinc-800 space-y-5">
             <div className="flex items-center justify-between border-b border-outline-variant/20 pb-3">
               <h3 className="text-lg font-bold text-on-surface">
                 {editingAgentId ? "Edit Agent" : "Register Agent"}
@@ -792,19 +876,54 @@ export default function AgentsPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-on-surface font-semibold mb-1">
-                    SIP Extension <span className="text-on-surface-variant font-normal">(optional)</span>
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={16}
-                    inputMode="numeric"
-                    disabled={!!editingAgentId}
-                    value={agentForm.extension}
-                    onChange={(e) => setAgentForm({ ...agentForm, extension: e.target.value.replace(/\D/g, "") })}
-                    placeholder="e.g. 1001"
-                    className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-mono text-on-surface focus:outline-none focus:border-[#9a55ff] disabled:opacity-60"
-                  />
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-on-surface font-semibold">
+                      SIP Extension <span className="text-on-surface-variant font-normal">(optional)</span>
+                    </label>
+                    {!editingAgentId && (
+                      <button
+                        type="button"
+                        onClick={() => setShowCreateExt(!showCreateExt)}
+                        className="text-[11px] font-bold text-[#9a55ff] hover:underline cursor-pointer"
+                      >
+                        {showCreateExt ? "Select Existing" : "+ Create New"}
+                      </button>
+                    )}
+                  </div>
+                  {editingAgentId ? (
+                    <input
+                      type="text"
+                      disabled
+                      value={agentForm.extension || "—"}
+                      className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-mono text-on-surface opacity-60"
+                    />
+                  ) : showCreateExt ? (
+                    <input
+                      type="text"
+                      maxLength={16}
+                      inputMode="numeric"
+                      value={newExtForm.number}
+                      onChange={(e) => setNewExtForm({ ...newExtForm, number: e.target.value.replace(/\D/g, "") })}
+                      placeholder="New ext (e.g. 1005)"
+                      className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-mono text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                    />
+                  ) : (
+                    <div className="relative">
+                      <select
+                        value={agentForm.extension}
+                        onChange={(e) => setAgentForm({ ...agentForm, extension: e.target.value })}
+                        className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] appearance-none pr-8 cursor-pointer"
+                      >
+                        <option value="">None / Assign later</option>
+                        {availableExtensions.map((ex) => (
+                          <option key={ex.id} value={ex.id}>
+                            #{ex.number}{ex.displayName ? ` — ${ex.displayName}` : ""}{ex.isBound ? " (Bound)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none" />
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="block text-on-surface font-semibold mb-1">
@@ -820,6 +939,49 @@ export default function AgentsPage() {
                   />
                 </div>
               </div>
+
+              {!editingAgentId && showCreateExt && (
+                <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant/30 space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={newExtForm.displayName}
+                      onChange={(e) => setNewExtForm({ ...newExtForm, displayName: e.target.value })}
+                      placeholder="Display Name (optional)"
+                      className="w-full bg-white dark:bg-[#18181b] border border-outline-variant/30 rounded-lg p-2 text-xs font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                    />
+                    <input
+                      type="password"
+                      required
+                      value={newExtForm.password}
+                      onChange={(e) => setNewExtForm({ ...newExtForm, password: e.target.value })}
+                      placeholder="SIP Password (required)"
+                      className="w-full bg-white dark:bg-[#18181b] border border-outline-variant/30 rounded-lg p-2 text-xs font-mono text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={newExtForm.transport}
+                      onChange={(e) => setNewExtForm({ ...newExtForm, transport: e.target.value })}
+                      className="w-full bg-white dark:bg-[#18181b] border border-outline-variant/30 rounded-lg p-2 text-xs font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                    >
+                      <option value="transport-udp">UDP (transport-udp)</option>
+                      <option value="transport-tcp">TCP (transport-tcp)</option>
+                      <option value="transport-wss">WSS (transport-wss)</option>
+                    </select>
+                    <select
+                      value={newExtForm.dtmfMode}
+                      onChange={(e) => setNewExtForm({ ...newExtForm, dtmfMode: e.target.value })}
+                      className="w-full bg-white dark:bg-[#18181b] border border-outline-variant/30 rounded-lg p-2 text-xs font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                    >
+                      <option value="rfc4733">RFC 4733 (Default)</option>
+                      <option value="inband">Inband</option>
+                      <option value="info">SIP INFO</option>
+                      <option value="auto">Auto</option>
+                    </select>
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-on-surface font-semibold mb-1">
@@ -871,7 +1033,7 @@ export default function AgentsPage() {
           }}
           className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
         >
-          <div className="bg-white dark:bg-[#18181b] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-outline-variant/30 dark:border-zinc-800 space-y-4">
+          <div className="bg-white dark:bg-[#18181b] rounded-2xl max-w-2xl w-full p-6 sm:p-8 max-h-[90vh] overflow-y-auto shadow-2xl border border-outline-variant/30 dark:border-zinc-800 space-y-5">
             <div className="flex items-center justify-between border-b border-outline-variant/20 pb-3">
               <div className="flex items-center gap-2">
                 <Key size={18} className="text-[#9a55ff]" />
@@ -977,6 +1139,8 @@ export default function AgentsPage() {
         variant="danger"
         icon="delete"
       />
+        </>
+      )}
     </div>
   );
 }

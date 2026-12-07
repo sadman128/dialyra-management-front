@@ -309,7 +309,6 @@ export default function CallHistoryPage() {
               <tr className="bg-surface-container-low/70 text-on-surface-variant text-xs font-semibold border-b border-outline-variant/20">
                 <th className="w-12 px-4 py-3 text-center"></th>
                 <th className="px-5 py-3">Order ID</th>
-                <th className="px-5 py-3">Ref ID</th>
                 <th className="px-5 py-3">Customer Name</th>
                 <th className="px-5 py-3">Phone</th>
                 <th className="px-5 py-3">DTMF Key</th>
@@ -322,7 +321,7 @@ export default function CallHistoryPage() {
             <tbody className="divide-y divide-outline-variant/15 text-sm text-on-surface">
               {displayedCalls.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-8 text-center text-on-surface-variant text-sm font-medium">
+                  <td colSpan={9} className="py-8 text-center text-on-surface-variant text-sm font-medium">
                     No calls found matching &ldquo;{search}&rdquo;.
                   </td>
                 </tr>
@@ -359,9 +358,6 @@ export default function CallHistoryPage() {
                           <span className="text-xs text-on-surface-variant font-medium">
                             {call.orderAmount}
                           </span>
-                        </td>
-                        <td className="px-5 py-3.5 text-sm sm:text-base font-mono font-bold text-on-surface tabular-nums">
-                          #{call.orderId}
                         </td>
                         <td className="px-5 py-4 font-semibold text-sm text-on-surface">
                           {call.customerName}
