@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
+import { usePathname } from "next/navigation";
 import { useToast } from "@/context/ToastContext";
 import {
   api,
@@ -152,19 +153,18 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshWorkspace = useCallback(async (waitForData = false, syncCredits = false) => {
-    const token = getAccessToken();
-    if (!token) {
-      setCurrentUser(null);
-      setBusinesses([]);
-      return;
-    }
-
     setIsLoading(true);
     try {
       const [meRes, bizRes] = await Promise.allSettled([
         api.auth.me(),
         api.businesses.list(),
       ]);
+
+      if (meRes.status === "rejected" && bizRes.status === "rejected") {
+        setCurrentUser(null);
+        setBusinesses([]);
+        return;
+      }
 
       let allowedIds: string[] = [];
       let serverActiveId: string | null = null;
@@ -238,7 +238,6 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
   }, [loadBusinessScopedData, showToast]);
 
   const refreshCalls = useCallback(async (limit: number = 7) => {
-    if (!getAccessToken()) return;
     try {
       const res = await api.calls.list({ limit });
       setAllCalls(res.data || []);
@@ -248,11 +247,19 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const pathname = usePathname();
+  const hasLoadedRef = useRef(false);
+
   useEffect(() => {
-    if (getAccessToken()) {
+    if (pathname === "/" || pathname.startsWith("/login")) {
+      hasLoadedRef.current = false;
+      return;
+    }
+    if (!hasLoadedRef.current) {
+      hasLoadedRef.current = true;
       refreshWorkspace();
     }
-  }, [refreshWorkspace]);
+  }, [pathname, refreshWorkspace]);
 
   const rawActive =
     businesses.find((b) => b.id === activeBusinessId) ||
@@ -287,14 +294,9 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
     setFlows([]);
     setAllProducts([]);
     setAudioAssets([]);
-    setIsLoading(true);
-    loadBusinessScopedData()
-      .catch((err: any) => {
-        showToast(err?.message || "Failed to reload business data.", "error");
-      })
-      .finally(() => {
-        setIsLoading(false);
-      });
+    void loadBusinessScopedData().catch((err: any) => {
+      showToast(err?.message || "Failed to reload business data.", "error");
+    });
   };
 
   const addProduct = async (item: Omit<ProductItem, "id" | "createdAt">) => {

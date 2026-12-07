@@ -796,7 +796,7 @@ export default function SettingsPage() {
           { id: "telephony", label: "Call settings", icon: PhoneCall },
           { id: "hours", label: "Schedule", icon: Clock },
           { id: "dnc", label: "DNC", icon: Ban },
-          { id: "developer-webhooks", label: "Event Webhooks", icon: Webhook },
+          { id: "developer-webhooks", label: "Webhooks", icon: Webhook },
           { id: "test-tools", label: "Test call", icon: Activity },
           { id: "billing", label: "Billing", icon: Wallet },
         ].map((tab) => {
@@ -1877,18 +1877,28 @@ export default function SettingsPage() {
 
               <div>
                 <label className="text-on-surface text-xs font-semibold block mb-1.5">
-                  Signing Secret (Optional — HMAC-SHA256)
+                  Callback Token (Sent in Header)
                 </label>
-                <input
-                  type="text"
-                  value={callbackSecret}
-                  onChange={(e) => {
-                    setCallbackSecret(e.target.value);
-                    setHasChanges(true);
-                  }}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 font-mono text-xs sm:text-sm text-on-surface focus:outline-none focus:border-[#9a55ff]"
-                  placeholder="Used to sign X-Dialyra-Signature header"
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={callbackSecret}
+                    onChange={(e) => {
+                      setCallbackSecret(e.target.value);
+                      setHasChanges(true);
+                    }}
+                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 font-mono text-xs sm:text-sm text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                    placeholder="Paste token from your WooCommerce plugin"
+                  />
+                  <button
+                    onClick={() => handleCopy(callbackSecret, "Callback Token")}
+                    className="px-3.5 py-2.5 rounded-full border border-outline-variant/40 bg-surface-container-low hover:bg-surface-container text-on-surface text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                    type="button"
+                  >
+                    <Copy size={14} />
+                    <span>Copy</span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1903,7 +1913,7 @@ export default function SettingsPage() {
 
               <div className="space-y-1.5">
                 <div className="font-semibold text-on-surface-variant">HTTP Headers Sent by Dialyra</div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono text-[11px]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 font-mono text-[11px]">
                   <div className="p-2 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/25">
                     <span className="text-on-surface-variant block">Content-Type</span>
                     <span className="text-on-surface font-semibold">application/json</span>
@@ -1911,6 +1921,10 @@ export default function SettingsPage() {
                   <div className="p-2 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/25">
                     <span className="text-on-surface-variant block">User-Agent</span>
                     <span className="text-on-surface font-semibold">Dialyra-Voice-Engine/1.0</span>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/25">
+                    <span className="text-on-surface-variant block">X-Dialyra-Callback-Token</span>
+                    <span className="text-on-surface font-semibold">&lt;callback_token&gt;</span>
                   </div>
                   <div className="p-2 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/25">
                     <span className="text-on-surface-variant block">X-Dialyra-Signature</span>

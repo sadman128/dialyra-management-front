@@ -1,11 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Lock, Mail, ArrowRight, Eye, EyeOff } from "lucide-react";
 import { useToast } from "@/context/ToastContext";
-import { api } from "@/services/api";
+import { api, clearAuthTokens } from "@/services/api";
 import { useBusiness } from "@/context/BusinessContext";
 
 export default function LoginPage() {
@@ -17,6 +17,25 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [checkingAuth, setCheckingAuth] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    api.auth
+      .me()
+      .then(() => {
+        if (active) router.replace("/dashboard");
+      })
+      .catch(() => {
+        if (active) {
+          clearAuthTokens();
+          setCheckingAuth(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,6 +67,18 @@ export default function LoginPage() {
       setIsLoading(false);
     }
   };
+
+  if (checkingAuth) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-[#09090b] flex items-center justify-center">
+        <div
+          className="w-10 h-10 rounded-full border-2 border-[#9a55ff] border-t-transparent animate-spin"
+          role="status"
+          aria-label="Checking session"
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#09090b] flex flex-col justify-center py-12 sm:px-6 lg:px-8 relative overflow-hidden transition-colors duration-200">

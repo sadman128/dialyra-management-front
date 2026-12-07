@@ -116,7 +116,7 @@ export default function AudioLibraryPage() {
     if (token) headers["Authorization"] = `Bearer ${token}`;
     if (bizId) headers["X-Business-ID"] = bizId;
     if (API_BASE_URL.includes("ngrok")) headers["ngrok-skip-browser-warning"] = "true";
-    const res = await fetch(api.audio.getStreamUrl(id), { headers });
+    const res = await fetch(api.audio.getStreamUrl(id), { headers, credentials: "include" });
     if (!res.ok) {
       throw new Error(`Audio stream unavailable (HTTP ${res.status})`);
     }

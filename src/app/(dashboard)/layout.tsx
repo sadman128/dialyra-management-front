@@ -71,6 +71,7 @@ export default function DashboardLayout({
   const [storeDropdownOpen, setStoreDropdownOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [syncCooldown, setSyncCooldown] = useState(0);
   const [systemOnline, setSystemOnline] = useState<boolean>(true);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
@@ -143,11 +144,6 @@ export default function DashboardLayout({
   useEffect(() => {
     let active = true;
     const verifySession = async () => {
-      const token = getAccessToken();
-      if (!token) {
-        router.replace("/login");
-        return;
-      }
       try {
         await api.auth.me();
         if (active) setAuthChecked(true);
@@ -163,9 +159,9 @@ export default function DashboardLayout({
   }, [router]);
 
   useEffect(() => {
+    if (!authChecked) return;
     let active = true;
     const checkHealth = () => {
-      if (!getAccessToken()) return;
       api.sipTrunks
         .health()
         .then(() => {
@@ -227,9 +223,16 @@ export default function DashboardLayout({
     return () => document.removeEventListener("pointermove", handlePointerMove);
   }, []);
 
+  useEffect(() => {
+    if (syncCooldown <= 0) return;
+    const timer = setTimeout(() => setSyncCooldown((s) => Math.max(0, s - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [syncCooldown]);
+
   const handleSync = async () => {
-    if (syncing) return;
+    if (syncing || syncCooldown > 0) return;
     setSyncing(true);
+    setSyncCooldown(10);
     try {
       await refreshWorkspace(true, true);
       router.refresh();
@@ -478,8 +481,8 @@ export default function DashboardLayout({
 
             <button
               onClick={handleSync}
-              disabled={syncing}
-              className="flex items-center gap-1.5 p-2 sm:px-3 sm:py-2 rounded-xl bg-surface-container-lowest text-on-surface text-xs sm:text-sm font-semibold hover:bg-surface-container-low transition-all shadow-xs hover:shadow border border-outline-variant/30 active:scale-95 cursor-pointer"
+              disabled={syncing || syncCooldown > 0}
+              className="flex items-center gap-1.5 p-2 sm:px-3 sm:py-2 rounded-xl bg-surface-container-lowest text-on-surface text-xs sm:text-sm font-semibold hover:bg-surface-container-low transition-all shadow-xs hover:shadow border border-outline-variant/30 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               type="button"
               aria-label="Sync channels"
             >
@@ -487,7 +490,9 @@ export default function DashboardLayout({
                 size={16}
                 className={`text-[#9a55ff] shrink-0 ${syncing ? "animate-spin" : ""}`}
               />
-              <span className="hidden sm:inline">{syncing ? "Syncing..." : "Sync"}</span>
+              <span className="hidden sm:inline">
+                {syncing ? "Syncing..." : syncCooldown > 0 ? `Sync (${syncCooldown}s)` : "Sync"}
+              </span>
             </button>
 
             <button
@@ -676,26 +681,36 @@ export default function DashboardLayout({
         </header>
 
         <main className="w-full min-w-0 max-w-full pt-20 px-4 sm:px-8 bg-transparent min-h-screen overflow-x-clip relative">
-          {/* Always-rendered transparent loading circle over normal background */}
+          {/* Slim top progress bar for route navigation & background workspace loading */}
           <div
-            className={`fixed inset-0 lg:left-[280px] top-16 bg-transparent z-30 flex items-center justify-center ${
-              workspaceLoading || isNavigating || syncing
-                ? "opacity-100"
-                : "opacity-0 pointer-events-none"
+            className={`fixed top-16 left-0 lg:left-[280px] right-0 h-0.5 z-40 overflow-hidden transition-opacity duration-150 pointer-events-none ${
+              workspaceLoading || isNavigating ? "opacity-100" : "opacity-0"
             }`}
-            aria-hidden={!(workspaceLoading || isNavigating || syncing)}
+            aria-hidden={!(workspaceLoading || isNavigating)}
+          >
+            <div className="h-full w-1/2 bg-gradient-to-r from-[#9a55ff] via-[#da8cff] to-[#9a55ff] animate-pulse rounded-full" />
+          </div>
+
+          {/* Blocking overlay only during explicit full-root Sync */}
+          <div
+            className={`fixed inset-0 lg:left-[280px] top-16 bg-surface/60 dark:bg-[#09090b]/60 backdrop-blur-[1px] z-30 flex items-center justify-center transition-opacity duration-150 ${
+              syncing ? "opacity-100" : "opacity-0 pointer-events-none"
+            }`}
+            aria-hidden={!syncing}
           >
             <div
               className="w-10 h-10 rounded-full border-2 border-[#9a55ff] border-t-transparent animate-spin"
               role="status"
-              aria-label="Loading page"
+              aria-label="Syncing workspace"
             />
           </div>
 
           <div
-            className={`w-full max-w-full py-6 min-w-0 ${
-              workspaceLoading || isNavigating || syncing
-                ? "opacity-0 pointer-events-none select-none"
+            className={`w-full max-w-full py-6 min-w-0 transition-opacity duration-150 ${
+              syncing
+                ? "opacity-40 pointer-events-none select-none"
+                : isNavigating
+                ? "opacity-75"
                 : "opacity-100"
             }`}
           >

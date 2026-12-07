@@ -413,23 +413,15 @@ export interface OrderItem {
 // ==========================================
 
 export function getAccessToken(): string | null {
-  return typeof window !== "undefined"
-    ? localStorage.getItem("access_token")
-    : null;
+  return null;
 }
 
 export function getRefreshToken(): string | null {
-  return typeof window !== "undefined"
-    ? localStorage.getItem("refresh_token")
-    : null;
+  return null;
 }
 
-export function setAuthTokens(accessToken: string, refreshToken?: string | null) {
-  if (typeof window === "undefined") return;
-  localStorage.setItem("access_token", accessToken);
-  if (refreshToken) {
-    localStorage.setItem("refresh_token", refreshToken);
-  }
+export function setAuthTokens(_accessToken: string, _refreshToken?: string | null) {
+  // Tokens are stored in HttpOnly cookies by the backend; never persist JWTs in localStorage.
 }
 
 export function clearAuthTokens() {
@@ -547,27 +539,22 @@ export async function apiClient<T>(
       ...options,
       body,
       headers,
+      credentials: "include",
     });
 
-  // Handle Token Expiration (401) via refresh_token
+  // Handle Token Expiration (401) - do not refresh; clear tokens and redirect to /login
   const isLoginOrRefresh =
     endpoint.startsWith("/api/v1/auth/login") ||
     endpoint.startsWith("/api/v1/auth/refresh");
 
   if (res.status === 401 && !isLoginOrRefresh) {
-    const nextToken = await refreshAccessTokenSingleFlight();
-    if (nextToken) {
-      headers["Authorization"] = `Bearer ${nextToken}`;
-      res = await fetch(`${API_BASE_URL}${endpoint}`, {
-        ...options,
-        body,
-        headers,
-      });
-    } else {
-      clearAuthTokens();
-      if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
-        window.location.href = "/login";
-      }
+    clearAuthTokens();
+    if (
+      typeof window !== "undefined" &&
+      window.location.pathname !== "/" &&
+      !window.location.pathname.startsWith("/login")
+    ) {
+      window.location.href = "/login";
     }
   }
 
@@ -700,9 +687,6 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
-      if (data.access_token) {
-        setAuthTokens(data.access_token, data.refresh_token);
-      }
       if (typeof window !== "undefined") {
         if (data.user) localStorage.setItem("dialyra_user", JSON.stringify(data.user));
         if (Array.isArray(data.businesses) && data.businesses.length > 0) {
@@ -723,6 +707,9 @@ export const api = {
         return await request("/api/v1/auth/logout", { method: "POST" });
       } finally {
         clearAuthTokens();
+        if (typeof window !== "undefined") {
+          localStorage.clear();
+        }
       }
     },
   },

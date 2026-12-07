@@ -242,11 +242,17 @@ export default function OrdersPage() {
             </thead>
             <tbody className="divide-y divide-outline-variant/15 text-sm text-on-surface">
               {isLoading && orders.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-10 px-5 text-center text-on-surface-variant">
-                    Loading orders...
-                  </td>
-                </tr>
+                Array.from({ length: 5 }).map((_, idx) => (
+                  <tr key={`skeleton-${idx}`} className="animate-pulse">
+                    <td className="py-4 px-5"><div className="h-4 w-20 rounded bg-surface-container-low" /></td>
+                    <td className="py-4 px-5"><div className="h-4 w-32 rounded bg-surface-container-low" /></td>
+                    <td className="py-4 px-5"><div className="h-4 w-24 rounded bg-surface-container-low" /></td>
+                    <td className="py-4 px-5"><div className="h-4 w-16 rounded bg-surface-container-low" /></td>
+                    <td className="py-4 px-5"><div className="h-4 w-28 rounded bg-surface-container-low" /></td>
+                    <td className="py-4 px-5"><div className="h-4 w-20 rounded bg-surface-container-low" /></td>
+                    <td className="py-4 px-5 text-right"><div className="h-4 w-8 rounded bg-surface-container-low ml-auto" /></td>
+                  </tr>
+                ))
               ) : filteredOrders.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-on-surface-variant font-medium">

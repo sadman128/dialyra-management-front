@@ -1,7 +1,9 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { api } from "@/services/api";
 import { LandingNavbar } from "@/components/landing/LandingNavbar";
 import { HeroFlowSandbox } from "@/components/landing/HeroFlowSandbox";
 import { FeaturesSection } from "@/components/landing/FeaturesSection";
@@ -78,6 +80,36 @@ const PROCESS_STEPS = [
 ];
 
 export default function LandingPage() {
+  const router = useRouter();
+  const [checkingAuth, setCheckingAuth] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    api.auth
+      .me()
+      .then(() => {
+        if (active) router.replace("/dashboard");
+      })
+      .catch(() => {
+        if (active) setCheckingAuth(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [router]);
+
+  if (checkingAuth) {
+    return (
+      <div className="min-h-screen bg-[#fdfcfe] dark:bg-[#09090b] flex items-center justify-center">
+        <div
+          className="w-10 h-10 rounded-full border-2 border-[#9a55ff] border-t-transparent animate-spin"
+          role="status"
+          aria-label="Checking session"
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#fdfcfe] text-slate-900 selection:bg-[#9a55ff] selection:text-white relative overflow-x-clip">
       {/* Ambient TriZync-inspired soft warm gold + lavender washes */}
