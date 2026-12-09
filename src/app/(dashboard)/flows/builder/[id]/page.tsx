@@ -6,6 +6,12 @@ import { useRouter, useParams } from "next/navigation";
 import { useBusiness } from "@/context/BusinessContext";
 import { api, AudioAsset, DepartmentItem, getAccessToken, getActiveBusinessId } from "@/services/api";
 import { Icon } from "@/components/ui/Icon";
+import {
+  compileMenusToGraph as compileMenusToGraphUtil,
+  decompileGraphToMenus,
+  normalizeTtsConfig,
+  validateCompiledGraph,
+} from "@/utils/flowCompiler";
 
 export interface DtmfActionItem {
   id: string;
@@ -595,6 +601,8 @@ export default function FlowBuilderPage() {
   const draftStorageKey = `dialyra_flow_draft_${flowIdParam}`;
   const { showToast, audioAssets, addAudioAsset, refreshWorkspace } = useBusiness();
   const [departments, setDepartments] = useState<DepartmentItem[]>([]);
+  const loadedFlowStatusRef = useRef<string>("draft");
+  const originalPublishedFlowIdRef = useRef<string>("");
 
   useEffect(() => {
     api.departments
@@ -862,11 +870,20 @@ export default function FlowBuilderPage() {
       }
 
       try {
-        const [remote, graph] = await Promise.all([
+        const [remote, graph, loadedDepts] = await Promise.all([
           api.flows.get(flowIdParam),
           api.flows.getNodes(flowIdParam).catch(() => ({ nodes: [], edges: [] })),
+          departments.length > 0 ? Promise.resolve(departments) : api.departments.list().catch(() => []),
         ]);
         if (cancelled || !remote) return;
+        if (loadedDepts.length > 0 && departments.length === 0) {
+          setDepartments(loadedDepts);
+        }
+        const remoteStatus = String((remote as any).status || "draft").toLowerCase();
+        loadedFlowStatusRef.current = remoteStatus;
+        if (remoteStatus !== "draft") {
+          originalPublishedFlowIdRef.current = flowIdParam;
+        }
         if (remote.name) setFlowName(String(remote.name));
         if (remote.description || remote.greetingText) {
           setFlowDescription(String(remote.description || remote.greetingText));
@@ -902,46 +919,71 @@ export default function FlowBuilderPage() {
             .filter((e) => e.source_key && e.target_key);
           setGraphEdges(mappedEdges);
           if (!Array.isArray(remote.menus) || remote.menus.length === 0) {
-            const startMsgNode = remoteNodes.find(
-              (n: any) =>
-                n.node_key === "menu_main_menu_message" ||
-                (n.is_start && (n.node_type === "play_audio" || n.node_type === "say_text"))
-            );
-            setMenus((prev) =>
-              prev.map((m, idx) =>
-                idx === 0
-                  ? {
-                      ...m,
-                      msgType: startMsgNode?.node_type === "say_text" ? "Text to Speech" : "Audio File",
-                      instructionMsg: startMsgNode?.node_type === "say_text" && startMsgNode?.config?.text
-                        ? String(startMsgNode.config.text)
-                        : m.instructionMsg,
-                      instructionLang: startMsgNode?.config?.language === "bn" ? "Bangla" : m.instructionLang,
-                      instructionAudioId: startMsgNode?.config?.audio_asset_id
-                        ? String(startMsgNode.config.audio_asset_id)
-                        : m.instructionAudioId,
-                      dtmfActions: m.dtmfActions.map((act) => {
-                        const actNode = remoteNodes.find(
-                          (n: any) =>
-                            n.node_key === `menu_main_menu_dtmf_${act.key}_play_audio`
-                        );
-                        if (!actNode) return act;
-                        if (actNode.node_type === "say_text") {
-                          return {
-                            ...act,
-                            messageType: "Text to Speech",
-                            message: actNode.config?.text ? String(actNode.config.text) : act.message,
-                            language: actNode.config?.language === "bn" ? "Bangla" : act.language,
-                          };
-                        }
-                        return actNode.config?.audio_asset_id
-                          ? { ...act, messageType: "Audio File", audioId: String(actNode.config.audio_asset_id) }
-                          : act;
-                      }),
-                    }
-                  : m
-              )
-            );
+            const decompiled = decompileGraphToMenus({
+              nodes: mappedNodes,
+              edges: mappedEdges,
+              departments: loadedDepts,
+            });
+            if (decompiled.length > 0) {
+              const badgeForAction = (action: string) => {
+                const lower = action.toLowerCase();
+                if (lower.includes("confirm")) return "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300";
+                if (lower.includes("cancel")) return "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300";
+                if (lower.includes("transfer")) return "bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300";
+                return "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300";
+              };
+              const hydratedMenus: FlowMenuNode[] = decompiled.map((dm) => ({
+                id: dm.id,
+                name: dm.name,
+                description: "",
+                isStartMenu: dm.isStartMenu,
+                msgType: dm.msgType,
+                instructionMsg: dm.instructionMsg,
+                instructionAudioId: dm.instructionAudioId,
+                instructionLang: dm.instructionLang || "English",
+                instructionVoice: dm.instructionVoice || "Standard voice",
+                instructionProvider: dm.instructionProvider || "Google TTS",
+                maxDigits: dm.maxDigits ?? 1,
+                timeoutSeconds: dm.timeoutSeconds ?? 5,
+                maxInvalidRetries: dm.maxInvalidRetries ?? 2,
+                maxTimeoutRetries: dm.maxTimeoutRetries ?? 1,
+                dtmfActions: dm.dtmfActions.map((a) => ({
+                  id: a.id,
+                  key: a.key,
+                  businessAction: a.businessAction,
+                  nextStep: a.nextStep,
+                  messageType: a.messageType,
+                  message: a.message,
+                  audioId: a.audioId,
+                  language: a.language || "English",
+                  voice: a.voice || "Standard voice",
+                  provider: a.provider || "Google TTS",
+                  badgeColor: badgeForAction(a.businessAction),
+                })),
+                invalidMsgType: dm.invalidMsgType || "Text to Speech",
+                invalidMsg: dm.invalidMsg || "",
+                invalidAudioId: dm.invalidAudioId,
+                invalidLang: dm.invalidLang || "English",
+                invalidVoice: dm.invalidVoice || "Standard voice",
+                invalidProvider: dm.invalidProvider || "Google TTS",
+                afterMaxInvalidAction: dm.afterMaxInvalidAction || "Repeat Current Menu",
+                timeoutTab: "timeout",
+                timeoutMsgType: dm.timeoutMsgType || "Text to Speech",
+                timeoutMsg: dm.timeoutMsg || "",
+                timeoutAudioId: dm.timeoutAudioId,
+                timeoutNextStep: dm.timeoutNextStep || "Repeat Current Menu",
+                transferTimeoutMsgType: dm.transferTimeoutMsgType || "Text to Speech",
+                transferTimeoutMsg: dm.transferTimeoutMsg || "",
+                transferTimeoutAudioId: dm.transferTimeoutAudioId,
+                transferTimeoutNextStep: dm.transferTimeoutNextStep || "Repeat Current Menu",
+                transferFailedMsgType: dm.transferFailedMsgType || "Text to Speech",
+                transferFailedMsg: dm.transferFailedMsg || "",
+                transferFailedAudioId: dm.transferFailedAudioId,
+                transferFailedNextStep: dm.transferFailedNextStep || "Repeat Current Menu",
+              }));
+              setMenus(hydratedMenus);
+              setActiveMenuId(hydratedMenus[0].id);
+            }
           }
         }
       } catch (err: any) {
@@ -1183,14 +1225,19 @@ export default function FlowBuilderPage() {
       return;
     }
 
+    const firstDept = departments[0];
+    const defaultTransferStep = firstDept
+      ? `Transfer to ${firstDept.name} (${firstDept.metadata?.queue_number || String(firstDept.id)})`
+      : "End Flow";
+
     const newAction: DtmfActionItem = {
       id: `dtmf-${Date.now()}`,
       key: nextKey,
       businessAction: "Transfer to department",
-      nextStep: "Transfer to Customer Support (General) (SUPP-01)",
+      nextStep: defaultTransferStep,
       messageType: "Text to Speech",
       message: "Processing your selection.",
-      audioId: "audio-2",
+      audioId: audioAssets[0]?.id ? String(audioAssets[0].id) : "audio-2",
       language: "English",
       voice: "Standard voice",
       provider: "Google TTS",
@@ -1212,6 +1259,13 @@ export default function FlowBuilderPage() {
     updateActiveMenu(
       "dtmfActions",
       activeMenu.dtmfActions.map((a) => (a.id === id ? { ...a, [field]: value } : a))
+    );
+  };
+
+  const handleUpdateDtmfActionFields = (id: string, patch: Partial<DtmfActionItem>) => {
+    updateActiveMenu(
+      "dtmfActions",
+      activeMenu.dtmfActions.map((a) => (a.id === id ? { ...a, ...patch } : a))
     );
   };
 
@@ -1256,237 +1310,8 @@ export default function FlowBuilderPage() {
     return errors;
   };
 
-  const compileMenusToGraph = () => {
-    const compiledNodes: Array<{
-      node_key: string;
-      node_type: "play_audio" | "say_text" | "gather_input" | "set_variable" | "transfer_call" | "hangup";
-      name: string;
-      is_start: boolean;
-      configText: string;
-    }> = [];
-    const compiledEdges: Array<{
-      source_key: string;
-      target_key: string;
-      condition_type: "always" | "dtmf" | "invalid_input" | "timeout" | "transfer_connected" | "transfer_failed" | "transfer_timeout";
-      condition_value: string;
-      priority: number;
-    }> = [];
-
-    const endKey = "flow_end";
-    const firstAudioId = Number((audioAssets[0] as any)?.id || 1);
-
-    menus.forEach((m: any, idx: number) => {
-      const slug = m.isStartMenu ? "main_menu" : `menu_${idx + 1}`;
-      const msgKey = `menu_${slug}_message`;
-      const gatherKey = `menu_${slug}_gather`;
-      const isStart = Boolean(m.isStartMenu || idx === 0);
-      const validAudioIds = new Set(audioAssets.map((a) => String(a.id)));
-      const pickValidAudioId = (rawId: any) => {
-        const cleaned = String(rawId || "").replace(/\D/g, "");
-        if (cleaned && validAudioIds.has(cleaned)) return Number(cleaned);
-        return firstAudioId;
-      };
-      const menuAudioId = pickValidAudioId(m.instructionAudioId || m.audioId);
-
-      if (m.msgType === "Text to Speech") {
-        const lang = String(m.instructionLang || "").toLowerCase();
-        const language = lang === "bn" || lang.includes("bangla") || lang.includes("bengali") ? "bn" : "en";
-        compiledNodes.push({
-          node_key: msgKey,
-          node_type: "say_text",
-          name: `${m.name} Message`,
-          is_start: isStart,
-          configText: JSON.stringify(
-            {
-              text: m.instructionMsg || "",
-              language,
-            },
-            null,
-            2
-          ),
-        });
-      } else {
-        compiledNodes.push({
-          node_key: msgKey,
-          node_type: "play_audio",
-          name: `${m.name} Message`,
-          is_start: isStart,
-          configText: JSON.stringify({ audio_asset_id: menuAudioId }, null, 2),
-        });
-      }
-
-      const allowedInputs = (m.dtmfActions || []).map((a: any) => String(a.key));
-      compiledNodes.push({
-        node_key: gatherKey,
-        node_type: "gather_input",
-        name: `${m.name} Input`,
-        is_start: false,
-        configText: JSON.stringify(
-          {
-            allowed_inputs: allowedInputs,
-            max_digits: 1,
-            max_invalid_retries: 2,
-            max_timeout_retries: 1,
-            timeout_seconds: Number(m.timeoutSeconds || 5),
-          },
-          null,
-          2
-        ),
-      });
-
-      compiledEdges.push({
-        source_key: msgKey,
-        target_key: gatherKey,
-        condition_type: "always",
-        condition_value: "",
-        priority: 1,
-      });
-
-      compiledEdges.push({
-        source_key: gatherKey,
-        target_key: msgKey,
-        condition_type: "timeout",
-        condition_value: "",
-        priority: 91,
-      });
-
-      compiledEdges.push({
-        source_key: gatherKey,
-        target_key: msgKey,
-        condition_type: "invalid_input",
-        condition_value: "",
-        priority: 90,
-      });
-
-      (m.dtmfActions || []).forEach((act: any, actIdx: number) => {
-        const keyStr = String(act.key);
-        const actionLower = String(act.businessAction || "").toLowerCase();
-        const isTransfer = actionLower.includes("transfer");
-        const isConfirm = actionLower.includes("confirm");
-        const isCancel = actionLower.includes("cancel");
-
-        if (isTransfer) {
-          const matchedDept =
-            departments.find((d) => {
-              const code = d.metadata?.queue_number || String(d.id);
-              return (
-                String(act.nextStep || "") === `Transfer to ${d.name} (${code})` ||
-                String(act.nextStep || "").includes(d.name) ||
-                String(d.id) === String(act.departmentId || act.targetDepartmentId || "")
-              );
-            }) || departments[0];
-          const deptId = Number(matchedDept?.id || 1);
-          const transferKey = `menu_${slug}_dtmf_${keyStr}_transfer_department`;
-          compiledNodes.push({
-            node_key: transferKey,
-            node_type: "transfer_call",
-            name: matchedDept ? `Transfer to ${matchedDept.name}` : `Transfer to Department ${deptId}`,
-            is_start: false,
-            configText: JSON.stringify({ department_id: deptId, target_type: "department" }, null, 2),
-          });
-          compiledEdges.push({
-            source_key: gatherKey,
-            target_key: transferKey,
-            condition_type: "dtmf",
-            condition_value: keyStr,
-            priority: actIdx + 1,
-          });
-          compiledEdges.push({
-            source_key: transferKey,
-            target_key: endKey,
-            condition_type: "transfer_connected",
-            condition_value: "",
-            priority: 1,
-          });
-        } else if (isConfirm || isCancel) {
-          const val = isConfirm ? "confirmed" : "cancelled";
-          const varKey = `menu_${slug}_dtmf_${keyStr}_set_order_action`;
-          compiledNodes.push({
-            node_key: varKey,
-            node_type: "set_variable",
-            name: `Set Order Action ${isConfirm ? "Confirmed" : "Cancelled"}`,
-            is_start: false,
-            configText: JSON.stringify(
-              {
-                key: "order_action",
-                value: val,
-                variables: { order_action: val },
-              },
-              null,
-              2
-            ),
-          });
-          const confirmAudioKey = `menu_${slug}_dtmf_${keyStr}_play_audio`;
-          const actionAudioId = pickValidAudioId(act.audioId || m.instructionAudioId || m.audioId);
-          if (act.messageType === "Text to Speech") {
-            const actLang = String(act.language || "").toLowerCase();
-            const language = actLang === "bn" || actLang.includes("bangla") || actLang.includes("bengali") ? "bn" : "en";
-            compiledNodes.push({
-              node_key: confirmAudioKey,
-              node_type: "say_text",
-              name: `${isConfirm ? "Confirm" : "Cancel"} TTS`,
-              is_start: false,
-              configText: JSON.stringify(
-                {
-                  text: act.message || "",
-                  language,
-                },
-                null,
-                2
-              ),
-            });
-          } else {
-            compiledNodes.push({
-              node_key: confirmAudioKey,
-              node_type: "play_audio",
-              name: `${isConfirm ? "Confirm" : "Cancel"} Audio`,
-              is_start: false,
-              configText: JSON.stringify({ audio_asset_id: actionAudioId }, null, 2),
-            });
-          }
-          compiledEdges.push({
-            source_key: gatherKey,
-            target_key: varKey,
-            condition_type: "dtmf",
-            condition_value: keyStr,
-            priority: actIdx + 1,
-          });
-          compiledEdges.push({
-            source_key: varKey,
-            target_key: confirmAudioKey,
-            condition_type: "always",
-            condition_value: "",
-            priority: 1,
-          });
-          compiledEdges.push({
-            source_key: confirmAudioKey,
-            target_key: endKey,
-            condition_type: "always",
-            condition_value: "",
-            priority: 1,
-          });
-        } else {
-          compiledEdges.push({
-            source_key: gatherKey,
-            target_key: endKey,
-            condition_type: "dtmf",
-            condition_value: keyStr,
-            priority: actIdx + 1,
-          });
-        }
-      });
-    });
-
-    compiledNodes.push({
-      node_key: endKey,
-      node_type: "hangup",
-      name: "End Flow",
-      is_start: false,
-      configText: JSON.stringify({ reason: "flow_completed" }, null, 2),
-    });
-
-    return { compiledNodes, compiledEdges };
-  };
+  const compileMenusToGraph = () =>
+    compileMenusToGraphUtil({ menus, audioAssets, departments });
 
   const parseNodeConfig = (configText: string): Record<string, any> => {
     try {
@@ -1511,7 +1336,12 @@ export default function FlowBuilderPage() {
       case "play_audio":
         return { audio_asset_id: Number((audioAssets[0] as any)?.id || 1) };
       case "say_text":
-        return { text: "Hello {{customer_name}}, press 1 to confirm or 2 to cancel.", language: "en" };
+        return normalizeTtsConfig({
+          text: "Hello {{customer_name}}, press 1 to confirm or 2 to cancel.",
+          language: "en",
+          provider: "google",
+          voice: "gtts:free",
+        });
       case "gather_input":
         return {
           allowed_inputs: ["1", "2"],
@@ -1558,12 +1388,14 @@ export default function FlowBuilderPage() {
       menus,
     };
 
-    let targetId = isNewFlow ? (createdFlowIdRef.current || "") : flowIdParam;
+    const canEditExistingInPlace = !isNewFlow && loadedFlowStatusRef.current === "draft";
+    let targetId = createdFlowIdRef.current || (canEditExistingInPlace ? flowIdParam : "");
     if (!targetId) {
       const created = await api.flows.create(flowPayload);
       targetId = String(created?.id ?? created?.flow_id ?? created?.data?.id ?? "");
       if (targetId) {
         createdFlowIdRef.current = targetId;
+        loadedFlowStatusRef.current = "draft";
         if (typeof window !== "undefined") {
           window.history.replaceState(null, "", `/flows/builder/${targetId}`);
         }
@@ -1576,10 +1408,10 @@ export default function FlowBuilderPage() {
       throw new Error("Failed to obtain flow ID from Main Engine.");
     }
 
-    // Use current graphNodes/graphEdges (pre-populated with minimal defaults, or customized by pro users)
+    // Use current graphNodes/graphEdges (or compile from menus when in Simple mode or empty)
     let nodesToSync = graphNodes;
     let edgesToSync = graphEdges;
-    if (nodesToSync.length === 0) {
+    if (!showGraphEditor || nodesToSync.length === 0) {
       const compiled = compileMenusToGraph();
       nodesToSync = compiled.compiledNodes;
       edgesToSync = compiled.compiledEdges;
@@ -1587,39 +1419,79 @@ export default function FlowBuilderPage() {
       setGraphEdges(edgesToSync);
     }
 
-    // Ensure every gather_input node has required timeout & invalid_input edges (default to menu message / start node)
+    // Ensure every gather_input node has timeout & invalid_input edges, and every transfer_call node has transfer_failed & transfer_timeout edges
     const defaultReplayNodeKey =
       nodesToSync.find((n) => n.node_key === "menu_main_menu_message")?.node_key ||
       nodesToSync.find((n) => n.is_start)?.node_key ||
       nodesToSync.find((n) => n.node_type === "play_audio")?.node_key ||
       nodesToSync[0]?.node_key;
+    const defaultEndNodeKey =
+      nodesToSync.find((n) => n.node_key === "flow_end")?.node_key ||
+      nodesToSync.find((n) => n.node_type === "hangup")?.node_key ||
+      defaultReplayNodeKey;
+
     if (defaultReplayNodeKey) {
       const extraEdges: typeof edgesToSync = [];
       for (const n of nodesToSync) {
-        if (n.node_type !== "gather_input") continue;
-        if (!edgesToSync.some((e) => e.source_key === n.node_key && e.condition_type === "timeout")) {
-          extraEdges.push({
-            source_key: n.node_key,
-            target_key: defaultReplayNodeKey,
-            condition_type: "timeout",
-            condition_value: "",
-            priority: 91,
-          });
+        if (n.node_type === "gather_input") {
+          if (!edgesToSync.some((e) => e.source_key === n.node_key && e.condition_type === "timeout")) {
+            extraEdges.push({
+              source_key: n.node_key,
+              target_key: defaultReplayNodeKey,
+              condition_type: "timeout",
+              condition_value: "",
+              priority: 91,
+            });
+          }
+          if (!edgesToSync.some((e) => e.source_key === n.node_key && e.condition_type === "invalid_input")) {
+            extraEdges.push({
+              source_key: n.node_key,
+              target_key: defaultReplayNodeKey,
+              condition_type: "invalid_input",
+              condition_value: "",
+              priority: 90,
+            });
+          }
         }
-        if (!edgesToSync.some((e) => e.source_key === n.node_key && e.condition_type === "invalid_input")) {
-          extraEdges.push({
-            source_key: n.node_key,
-            target_key: defaultReplayNodeKey,
-            condition_type: "invalid_input",
-            condition_value: "",
-            priority: 90,
-          });
+        if (n.node_type === "transfer_call" && defaultEndNodeKey) {
+          if (!edgesToSync.some((e) => e.source_key === n.node_key && e.condition_type === "transfer_connected")) {
+            extraEdges.push({
+              source_key: n.node_key,
+              target_key: defaultEndNodeKey,
+              condition_type: "transfer_connected",
+              condition_value: "",
+              priority: 1,
+            });
+          }
+          if (!edgesToSync.some((e) => e.source_key === n.node_key && e.condition_type === "transfer_failed")) {
+            extraEdges.push({
+              source_key: n.node_key,
+              target_key: defaultReplayNodeKey,
+              condition_type: "transfer_failed",
+              condition_value: "",
+              priority: 2,
+            });
+          }
+          if (!edgesToSync.some((e) => e.source_key === n.node_key && e.condition_type === "transfer_timeout")) {
+            extraEdges.push({
+              source_key: n.node_key,
+              target_key: defaultReplayNodeKey,
+              condition_type: "transfer_timeout",
+              condition_value: "",
+              priority: 3,
+            });
+          }
         }
       }
       if (extraEdges.length > 0) {
         edgesToSync = [...edgesToSync, ...extraEdges];
         setGraphEdges(edgesToSync);
       }
+    }
+
+    const graphErrors = validateCompiledGraph(nodesToSync, edgesToSync);
+    if (graphErrors.length > 0) {
+      throw new Error(graphErrors[0]);
     }
 
     // Clear existing nodes & edges in Main Engine before recreating
@@ -1700,12 +1572,17 @@ export default function FlowBuilderPage() {
         menus,
       };
 
-      let targetId = isNewFlow ? (createdFlowIdRef.current || "") : flowIdParam;
+      const canEditExistingInPlace = !isNewFlow && loadedFlowStatusRef.current === "draft";
+      let targetId = createdFlowIdRef.current || (canEditExistingInPlace ? flowIdParam : "");
       if (!targetId) {
         const created = await api.flows.create(flowPayload);
         targetId = String(created?.id ?? created?.flow_id ?? created?.data?.id ?? "");
         if (targetId) {
           createdFlowIdRef.current = targetId;
+          loadedFlowStatusRef.current = "draft";
+          if (typeof window !== "undefined") {
+            window.history.replaceState(null, "", `/flows/builder/${targetId}`);
+          }
         }
       } else {
         await api.flows.update(targetId, flowPayload);
@@ -1731,28 +1608,33 @@ export default function FlowBuilderPage() {
         showToast(errors[0], "error");
         return;
       }
-      const targetId = await syncFlowToMainEngine();
-      const res = await api.flows.validate(targetId);
-      if (res && res.valid === false && Array.isArray(res.errors) && res.errors.length > 0) {
-        const firstErr = res.errors[0] as any;
-        showToast(typeof firstErr === "string" ? firstErr : firstErr?.message || "Flow validation failed", "error");
+      let nodesToCheck = graphNodes;
+      let edgesToCheck = graphEdges;
+      if (!showGraphEditor || nodesToCheck.length === 0) {
+        const compiled = compileMenusToGraph();
+        nodesToCheck = compiled.compiledNodes;
+        edgesToCheck = compiled.compiledEdges;
+        setGraphNodes(nodesToCheck);
+        setGraphEdges(edgesToCheck);
+      }
+      const graphErrors = validateCompiledGraph(nodesToCheck, edgesToCheck);
+      if (graphErrors.length > 0) {
+        showToast(graphErrors[0], "error");
         return;
       }
       showToast(
-        `Flow verified in Main Engine: ${menus.length} menus ready to publish.`,
+        `Flow verified: ${nodesToCheck.length} nodes & ${edgesToCheck.length} edges ready to publish.`,
         "success"
       );
-      if (isNewFlow && targetId) {
-        router.replace(`/flows/builder/${targetId}`);
-      }
     } catch (err: any) {
-      showToast(err?.message || "Server validation failed.", "error");
+      showToast(err?.message || "Flow validation failed.", "error");
     } finally {
       setIsValidating(false);
     }
   };
 
   const handlePublish = async () => {
+    if (isPublishing) return;
     const errors = validateFlowData();
     if (errors.length > 0) {
       showToast(errors[0], "error");
@@ -1760,15 +1642,69 @@ export default function FlowBuilderPage() {
     }
     setIsPublishing(true);
     try {
-      const targetId = await syncFlowToMainEngine();
-      const validation: any = await api.flows.validate(targetId);
-      if (validation && validation.valid === false) {
-        const firstErr = Array.isArray(validation.errors) && validation.errors[0];
-        const msg = typeof firstErr === "string" ? firstErr : firstErr?.message || "Flow validation failed.";
-        showToast(msg, "error");
+      let nodesToPublish = graphNodes;
+      let edgesToPublish = graphEdges;
+      if (!showGraphEditor || nodesToPublish.length === 0) {
+        const compiled = compileMenusToGraph();
+        nodesToPublish = compiled.compiledNodes;
+        edgesToPublish = compiled.compiledEdges;
+        setGraphNodes(nodesToPublish);
+        setGraphEdges(edgesToPublish);
+      }
+
+      const graphErrors = validateCompiledGraph(nodesToPublish, edgesToPublish);
+      if (graphErrors.length > 0) {
+        showToast(graphErrors[0], "error");
         return;
       }
-      await api.flows.publish(targetId, { menus });
+
+      const startNode = nodesToPublish.find((n) => n.is_start) || nodesToPublish[0];
+      if (!startNode) {
+        showToast("Start node is missing.", "error");
+        return;
+      }
+
+      const parsedNodes = nodesToPublish.map((n) => {
+        let cfg: Record<string, unknown> = {};
+        try {
+          cfg = n.configText.trim() ? JSON.parse(n.configText) : {};
+        } catch {
+          throw new Error(`Invalid JSON config on node "${n.node_key}".`);
+        }
+        return {
+          node_key: n.node_key,
+          node_type: n.node_type,
+          name: n.name,
+          config: cfg,
+        };
+      });
+
+      const oldPublishedId = Number(originalPublishedFlowIdRef.current || 0);
+      const draftIdToClean =
+        Number(createdFlowIdRef.current || 0) ||
+        (!isNewFlow && loadedFlowStatusRef.current === "draft" ? Number(flowIdParam || 0) : 0);
+
+      await api.flows.createAndPublish({
+        flow: {
+          name: flowName.trim() || "Order Confirmation Flow",
+          description: flowDescription.trim(),
+        },
+        start_node_key: startNode.node_key,
+        nodes: parsedNodes,
+        edges: edgesToPublish.map((e) => ({
+          source_node_key: e.source_key,
+          target_node_key: e.target_key,
+          condition_type: e.condition_type,
+          ...(e.condition_value ? { condition_value: e.condition_value } : {}),
+          priority: Number(e.priority || 1),
+        })),
+        ...(oldPublishedId > 0 ? { replace_flow_id: oldPublishedId } : {}),
+        ...(draftIdToClean > 0 && draftIdToClean !== oldPublishedId ? { cleanup_draft_id: draftIdToClean } : {}),
+      });
+
+      loadedFlowStatusRef.current = "published";
+      createdFlowIdRef.current = "";
+      originalPublishedFlowIdRef.current = "";
       await refreshWorkspace();
       showToast("Flow published and active for calls.", "success");
       router.push("/flows");
@@ -2875,11 +2811,24 @@ export default function FlowBuilderPage() {
                           value={action.businessAction}
                           onChange={(e) => {
                             const val = e.target.value;
-                            handleUpdateDtmfAction(action.id, "businessAction", val);
+                            const patch: Partial<DtmfActionItem> = { businessAction: val };
                             if (val === "Jump to Menu") {
                               const otherMenu = menus.find((m) => m.id !== activeMenu.id) || menus[0];
-                              handleUpdateDtmfAction(action.id, "nextStep", `Jump to: ${otherMenu.name}`);
+                              patch.nextStep = `Jump to: ${otherMenu.name}`;
+                            } else if (val === "Transfer to department") {
+                              const firstDept = departments[0];
+                              patch.nextStep = firstDept
+                                ? `Transfer to ${firstDept.name} (${firstDept.metadata?.queue_number || String(firstDept.id)})`
+                                : "End Flow";
+                            } else if (val === "Repeat menu") {
+                              patch.nextStep = "Repeat Current Menu";
+                            } else if (
+                              action.nextStep.startsWith("Transfer to ") ||
+                              action.nextStep.startsWith("Jump to:")
+                            ) {
+                              patch.nextStep = "End Flow";
                             }
+                            handleUpdateDtmfActionFields(action.id, patch);
                           }}
                           className="w-full px-3 py-2 pr-8 rounded-lg bg-surface-container-lowest text-on-surface font-semibold text-xs border border-outline-variant/30 shadow-xs appearance-none cursor-pointer"
                         >
@@ -3027,7 +2976,19 @@ export default function FlowBuilderPage() {
                     >
                       <option value="Repeat Current Menu">Repeat Current Menu</option>
                       <option value="End Flow">End Flow (Hang up)</option>
-                      <option value="Transfer to Support (Ext #4001)">Transfer to Support (Ext #4001)</option>
+                      {menus.map((m) => (
+                        <option key={`inv-menu-${m.id}`} value={`Jump to: ${m.name}`}>
+                          Jump to: {m.name}
+                        </option>
+                      ))}
+                      {departments.map((dept) => {
+                        const code = dept.metadata?.queue_number || String(dept.id);
+                        return (
+                          <option key={`inv-dept-${dept.id}`} value={`Transfer to ${dept.name} (${code})`}>
+                            Transfer to {dept.name} ({code})
+                          </option>
+                        );
+                      })}
                     </select>
                     <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-on-surface-variant">
                       <Icon name="expand_more" size={16} />
@@ -3038,58 +2999,141 @@ export default function FlowBuilderPage() {
             />
           </section>
 
-          {/* Section 08: Timeout Handling */}
+          {/* Section 08: Timeout & Transfer Fallback Handling */}
           <section className="bg-surface-container-lowest rounded-2xl p-6 md:p-7 shadow-stitch-card border border-outline-variant/30 space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-surface-container">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-surface-container">
               <div className="flex items-center gap-2.5">
                 <span className="w-8 h-8 rounded-lg bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 flex items-center justify-center font-bold">
                   <Icon name="schedule" size={20} />
                 </span>
                 <div>
-                  <h2 className="text-base sm:text-lg font-bold text-on-surface">Timeout Handling</h2>
-                  <p className="text-xs text-on-surface-variant">Keypad timeout actions for {activeMenu.name}.</p>
+                  <h2 className="text-base sm:text-lg font-bold text-on-surface">Timeout &amp; Transfer Fallback</h2>
+                  <p className="text-xs text-on-surface-variant">Keypad timeout and transfer failure/timeout routing for {activeMenu.name}.</p>
                 </div>
+              </div>
+              <div className="flex items-center gap-1.5 bg-surface-container-low p-1 rounded-xl border border-outline-variant/20">
+                {(
+                  [
+                    { id: "timeout", label: "Keypad Timeout" },
+                    { id: "transfer_timeout", label: "Transfer Timeout" },
+                    { id: "transfer_failed", label: "Transfer Failed" },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => updateActiveMenu("timeoutTab", tab.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                      (activeMenu.timeoutTab || "timeout") === tab.id
+                        ? "bg-primary-container text-on-primary shadow-xs"
+                        : "text-on-surface-variant hover:text-on-surface"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            <MessageAudioConfig
-              label="Timeout Prompt"
-              sublabel="Prompt played when caller does not press any key within timeout window"
-              msgType={activeMenu.timeoutMsgType || "Text to Speech"}
-              onMsgTypeChange={(type) => updateActiveMenu("timeoutMsgType", type)}
-              textValue={activeMenu.timeoutMsg}
-              onTextChange={(val) => updateActiveMenu("timeoutMsg", val)}
-              textPlaceholder="e.g. We did not receive your input. Please try again."
-              selectedAudioId={activeMenu.timeoutAudioId || "audio-4"}
-              onAudioSelect={(id) => updateActiveMenu("timeoutAudioId", id)}
-              onOpenUpload={() =>
-                handleOpenUploadModal((id) => updateActiveMenu("timeoutAudioId", id))
-              }
-              audioAssets={audioAssets}
-              playingAudioUrl={playingAudioUrl}
-              onTogglePlayAudio={toggleAudioPlay}
-              ttsExtras={
-                <div className="pt-1">
-                  <label className="block text-xs font-semibold text-on-surface-variant mb-1">
-                    Timeout Next Step
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={activeMenu.timeoutNextStep}
-                      onChange={(e) => updateActiveMenu("timeoutNextStep", e.target.value)}
-                      className="w-full px-3 py-2 pr-8 rounded-xl bg-surface-container-low text-on-surface font-semibold text-xs border border-outline-variant/30 shadow-xs appearance-none"
-                    >
-                      <option value="Repeat Current Menu">Repeat Current Menu</option>
-                      <option value="End Flow">End Flow</option>
-                      <option value="Transfer to Support (Ext #4001)">Transfer to Support (Ext #4001)</option>
-                    </select>
-                    <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-on-surface-variant">
-                      <Icon name="expand_more" size={16} />
+            {(() => {
+              const tab = activeMenu.timeoutTab || "timeout";
+              const msgTypeField =
+                tab === "transfer_timeout"
+                  ? "transferTimeoutMsgType"
+                  : tab === "transfer_failed"
+                    ? "transferFailedMsgType"
+                    : "timeoutMsgType";
+              const msgField =
+                tab === "transfer_timeout"
+                  ? "transferTimeoutMsg"
+                  : tab === "transfer_failed"
+                    ? "transferFailedMsg"
+                    : "timeoutMsg";
+              const audioField =
+                tab === "transfer_timeout"
+                  ? "transferTimeoutAudioId"
+                  : tab === "transfer_failed"
+                    ? "transferFailedAudioId"
+                    : "timeoutAudioId";
+              const nextStepField =
+                tab === "transfer_timeout"
+                  ? "transferTimeoutNextStep"
+                  : tab === "transfer_failed"
+                    ? "transferFailedNextStep"
+                    : "timeoutNextStep";
+
+              const labelText =
+                tab === "transfer_timeout"
+                  ? "Transfer Timeout Prompt"
+                  : tab === "transfer_failed"
+                    ? "Transfer Failed Prompt"
+                    : "Timeout Prompt";
+              const sublabelText =
+                tab === "transfer_timeout"
+                  ? "Prompt played when no agent answers a department transfer in time"
+                  : tab === "transfer_failed"
+                    ? "Prompt played when a department transfer fails or is unavailable"
+                    : "Prompt played when caller does not press any key within timeout window";
+              const nextLabelText =
+                tab === "transfer_timeout"
+                  ? "After Transfer Timeout Next Step"
+                  : tab === "transfer_failed"
+                    ? "After Transfer Failed Next Step"
+                    : "Timeout Next Step";
+
+              return (
+                <MessageAudioConfig
+                  label={labelText}
+                  sublabel={sublabelText}
+                  msgType={(activeMenu[msgTypeField] as string) || "Text to Speech"}
+                  onMsgTypeChange={(type) => updateActiveMenu(msgTypeField, type)}
+                  textValue={(activeMenu[msgField] as string) || ""}
+                  onTextChange={(val) => updateActiveMenu(msgField, val)}
+                  textPlaceholder="e.g. We did not receive your input. Please try again."
+                  selectedAudioId={(activeMenu[audioField] as string) || "audio-4"}
+                  onAudioSelect={(id) => updateActiveMenu(audioField, id)}
+                  onOpenUpload={() =>
+                    handleOpenUploadModal((id) => updateActiveMenu(audioField, id))
+                  }
+                  audioAssets={audioAssets}
+                  playingAudioUrl={playingAudioUrl}
+                  onTogglePlayAudio={toggleAudioPlay}
+                  ttsExtras={
+                    <div className="pt-1">
+                      <label className="block text-xs font-semibold text-on-surface-variant mb-1">
+                        {nextLabelText}
+                      </label>
+                      <div className="relative">
+                        <select
+                          value={(activeMenu[nextStepField] as string) || "Repeat Current Menu"}
+                          onChange={(e) => updateActiveMenu(nextStepField, e.target.value)}
+                          className="w-full px-3 py-2 pr-8 rounded-xl bg-surface-container-low text-on-surface font-semibold text-xs border border-outline-variant/30 shadow-xs appearance-none"
+                        >
+                          <option value="Repeat Current Menu">Repeat Current Menu</option>
+                          <option value="End Flow">End Flow</option>
+                          {menus.map((m) => (
+                            <option key={`to-menu-${m.id}`} value={`Jump to: ${m.name}`}>
+                              Jump to: {m.name}
+                            </option>
+                          ))}
+                          {departments.map((dept) => {
+                            const code = dept.metadata?.queue_number || String(dept.id);
+                            return (
+                              <option key={`to-dept-${dept.id}`} value={`Transfer to ${dept.name} (${code})`}>
+                                Transfer to {dept.name} ({code})
+                              </option>
+                            );
+                          })}
+                        </select>
+                        <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-on-surface-variant">
+                          <Icon name="expand_more" size={16} />
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
-              }
-            />
+                  }
+                />
+              );
+            })()}
               </section>
             </>
           )}

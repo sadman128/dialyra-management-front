@@ -158,13 +158,13 @@ export default function LandingPage() {
 
             {/* Primary CTAs: Savings & Live Demo (No Registration) */}
             <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3.5">
-              <a
-                href="#roi-calculator"
+              <Link
+                href="/login"
                 className="w-full sm:w-auto px-7 py-3.5 rounded-full btn-gradient-warning text-slate-950 text-sm font-bold shadow-md shadow-amber-500/20 inline-flex items-center justify-center gap-2"
               >
-                <span>Calculate Your Savings</span>
+                <span>Login page</span>
                 <ArrowRight size={16} />
-              </a>
+              </Link>
               <a
                 href="#sandbox"
                 className="w-full sm:w-auto px-7 py-3.5 rounded-full bg-white hover:bg-slate-50 text-[#2d0b4e] text-sm font-semibold border border-slate-300/80 shadow-2xs transition-colors inline-flex items-center justify-center"
@@ -265,10 +265,10 @@ export default function LandingPage() {
 
               <div className="pt-1">
                 <Link
-                  href="/login"
+                  href="/register"
                   className="inline-flex items-center gap-2 px-6 py-3 rounded-full btn-gradient-primary text-white text-sm font-semibold shadow-sm"
                 >
-                  <span>Open Console</span>
+                  <span>Registration</span>
                   <ArrowRight size={15} />
                 </Link>
               </div>
@@ -426,10 +426,10 @@ export default function LandingPage() {
                   </div>
                 </div>
                 <Link
-                  href="/login"
+                  href="/register"
                   className="px-5 py-2.5 rounded-full btn-gradient-warning text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0"
                 >
-                  <span>Open Console</span>
+                  <span>Registration</span>
                   <ArrowRight size={14} />
                 </Link>
               </div>

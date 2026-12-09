@@ -1057,9 +1057,9 @@ export default function AgentsPage() {
               <div className="flex items-center justify-between">
                 <span className="text-on-surface-variant font-medium">SIP Server / Proxy</span>
                 <div className="flex items-center gap-1.5 font-mono font-bold text-on-surface">
-                  <span>pbx.dialyra.com:5060</span>
+                  <span>{process.env.NEXT_PUBLIC_SIP_SERVER_PROXY || "pbx.dialyra.com:5060"}</span>
                   <button
-                    onClick={() => handleCopy("pbx.dialyra.com:5060", "SIP Server")}
+                    onClick={() => handleCopy(process.env.NEXT_PUBLIC_SIP_SERVER_PROXY || "pbx.dialyra.com:5060", "SIP Server")}
                     className="p-1 hover:text-[#9a55ff]"
                     title="Copy"
                   >

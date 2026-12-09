@@ -33,8 +33,15 @@ type SettingsTab =
   | "hours"
   | "dnc"
   | "developer-webhooks"
+  | "statuses"
   | "test-tools"
   | "billing";
+
+type ExternalStatusAction = "no_action" | "do_call" | "dont_call";
+interface ExternalStatusEntry {
+  label: string;
+  action: ExternalStatusAction;
+}
 
 interface CallingSchedule {
   id: string;
@@ -398,6 +405,7 @@ export default function SettingsPage() {
   const [outboundCallbackUrl, setOutboundCallbackUrl] = useState(
     activeBusiness.callback_url || ""
   );
+  const [orderStatusActions, setOrderStatusActions] = useState<Record<string, ExternalStatusEntry>>({});
 
   useEffect(() => {
     if (!activeBusiness?.id) return;
@@ -459,6 +467,7 @@ export default function SettingsPage() {
       setOutboundCallbackUrl(s.callback_url || "");
       setCallbackSecret(s.callback_secret || "");
       setDialyraToken((s as any).dialyra_token || "");
+      setOrderStatusActions((s as any).order_status_actions || {});
       setProfileForm((prev) => ({
         ...prev,
         businessName: s.business_name || activeBusiness?.name || prev.businessName,
@@ -623,6 +632,7 @@ export default function SettingsPage() {
         default_flow_id: defaultFlowId,
         callback_url: outboundCallbackUrl || undefined,
         callback_secret: callbackSecret || undefined,
+        order_status_actions: orderStatusActions,
       });
 
       if (activeTab === "hours") {
@@ -797,6 +807,7 @@ export default function SettingsPage() {
           { id: "hours", label: "Schedule", icon: Clock },
           { id: "dnc", label: "DNC", icon: Ban },
           { id: "developer-webhooks", label: "Webhooks", icon: Webhook },
+          { id: "statuses", label: "Status", icon: Sliders },
           { id: "test-tools", label: "Test call", icon: Activity },
           { id: "billing", label: "Billing", icon: Wallet },
         ].map((tab) => {
@@ -1646,6 +1657,77 @@ export default function SettingsPage() {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* TAB: EXTERNAL ORDER STATUSES */}
+      {activeTab === "statuses" && (
+        <div className="bg-white dark:bg-[#121215] rounded-2xl p-6 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/20 dark:border-zinc-800/60 pb-3">
+            <div className="flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-lg bg-purple-500/10 text-[#9a55ff] flex items-center justify-center">
+                <Sliders size={16} />
+              </span>
+              <div>
+                <h2 className="text-base font-bold text-on-surface">External Order Status Mapping</h2>
+                <p className="text-xs text-on-surface-variant">
+                  Choose whether Dialyra should place a call, suppress calling, or follow default settings when your store order status changes
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {Object.keys(orderStatusActions).length === 0 ? (
+            <div className="p-8 text-center rounded-xl bg-surface-container-low/60 border border-outline-variant/25 space-y-2">
+              <p className="text-sm font-semibold text-on-surface">No store statuses synced yet</p>
+              <p className="text-xs text-on-surface-variant max-w-md mx-auto">
+                Click <strong>Save &amp; Test</strong> in the <strong>Dialyra Connector</strong> WooCommerce plugin to sync your store&apos;s order statuses here automatically.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-outline-variant/20 border border-outline-variant/25 rounded-xl overflow-hidden">
+              {Object.entries(orderStatusActions).map(([statusKey, entry]) => (
+                <div
+                  key={statusKey}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-white dark:bg-[#18181b]/40"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-semibold text-sm text-on-surface">
+                      {entry?.label || statusKey}
+                    </span>
+                    <code className="px-2 py-0.5 rounded-md bg-surface-container-low border border-outline-variant/25 font-mono text-[11px] text-on-surface-variant">
+                      {statusKey}
+                    </code>
+                  </div>
+                  <div className="relative min-w-[170px]">
+                    <select
+                      value={entry?.action || "no_action"}
+                      onChange={(e) => {
+                        const nextAction = e.target.value as ExternalStatusAction;
+                        setOrderStatusActions((prev) => ({
+                          ...prev,
+                          [statusKey]: {
+                            label: entry?.label || statusKey,
+                            action: nextAction,
+                          },
+                        }));
+                        setHasChanges(true);
+                      }}
+                      className="w-full appearance-none pl-3.5 pr-8 py-2 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] cursor-pointer"
+                    >
+                      <option value="no_action">No Action (Default)</option>
+                      <option value="do_call">Do Call</option>
+                      <option value="dont_call">Don&apos;t Call</option>
+                    </select>
+                    <ChevronDown
+                      size={14}
+                      className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

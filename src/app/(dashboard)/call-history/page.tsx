@@ -26,10 +26,16 @@ function formatOutcomeLabel(outcome: string) {
       return "Confirmed";
     case "CANCELLED":
       return "Cancelled";
+    case "TRANSFERRED":
+      return "Transferred";
+    case "AGENT_CALL":
+      return "Agent Call";
     case "NO_ANSWER":
       return "No Answer";
     case "BUSY":
       return "Busy";
+    case "FAILED":
+      return "Failed";
     case "RETRY_QUEUED":
       return "Retry Queued";
     default:
@@ -38,6 +44,14 @@ function formatOutcomeLabel(outcome: string) {
         .replace(/_/g, " ")
         .replace(/\b\w/g, (ch) => ch.toUpperCase());
   }
+}
+
+function formatEventLabel(value?: string) {
+  if (!value) return "—";
+  return value
+    .toLowerCase()
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 export default function CallHistoryPage() {
@@ -172,7 +186,7 @@ export default function CallHistoryPage() {
       (statusFilter === "confirmed" && c.outcome === "CONFIRMED") ||
       (statusFilter === "cancelled" && c.outcome === "CANCELLED") ||
       (statusFilter === "failed" &&
-        (c.outcome === "NO_ANSWER" || c.outcome === "BUSY" || c.outcome === "RETRY_QUEUED"));
+        (c.outcome === "NO_ANSWER" || c.outcome === "BUSY" || c.outcome === "FAILED" || c.outcome === "RETRY_QUEUED"));
     return matchesSearch && matchesFilter;
   });
 
@@ -402,7 +416,19 @@ export default function CallHistoryPage() {
                               <span>Cancelled</span>
                             </span>
                           )}
-                          {call.outcome !== "CONFIRMED" && call.outcome !== "CANCELLED" && (
+                          {call.outcome === "FAILED" && (
+                            <span className="inline-flex items-center gap-1.5 font-bold text-xs sm:text-sm text-on-surface select-none">
+                              <span className="w-2 h-2 rounded-full bg-rose-500" aria-hidden="true" />
+                              <span>Failed</span>
+                            </span>
+                          )}
+                          {(call.outcome === "TRANSFERRED" || call.outcome === "AGENT_CALL") && (
+                            <span className="inline-flex items-center gap-1.5 font-bold text-xs sm:text-sm text-on-surface select-none">
+                              <span className="w-2 h-2 rounded-full bg-[#9a55ff]" aria-hidden="true" />
+                              <span>{formatOutcomeLabel(call.outcome)}</span>
+                            </span>
+                          )}
+                          {!["CONFIRMED", "CANCELLED", "FAILED", "TRANSFERRED", "AGENT_CALL"].includes(call.outcome) && (
                             <span className="inline-flex items-center gap-1.5 font-bold text-xs sm:text-sm text-on-surface select-none">
                               <span className="w-2 h-2 rounded-full bg-amber-500" aria-hidden="true" />
                               <span>{formatOutcomeLabel(call.outcome)}</span>
@@ -417,12 +443,17 @@ export default function CallHistoryPage() {
                           <td colSpan={10} className="p-4 pl-12 sm:pl-16">
                             <div className="bg-white dark:bg-[#18181b] rounded-2xl p-4 border border-outline-variant/30 dark:border-zinc-800/80 shadow-sm space-y-3">
                               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant/15 pb-2.5">
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2 flex-wrap">
                                   <span className="text-xs font-semibold text-[#9a55ff]">
                                     Call Session Diagnostics for Order {formatOrderDisplay(call.externalOrderId, call.orderId)}
                                   </span>
+                                  {call.callSessionId && (
+                                    <span className="text-[11px] font-mono text-on-surface-variant bg-surface-container-low px-2 py-0.5 rounded-md border border-outline-variant/20">
+                                      Session: {call.callSessionId}
+                                    </span>
+                                  )}
                                   <span className="text-[11px] font-mono text-on-surface-variant bg-surface-container-low px-2 py-0.5 rounded-md border border-outline-variant/20">
-                                    Trunk: Trunk #20 (PJSIP Main)
+                                    {call.flowName || "Default Flow"}
                                   </span>
                                 </div>
                                 <button
@@ -444,6 +475,46 @@ export default function CallHistoryPage() {
                                   <Play size={12} />
                                   <span>Play Recording</span>
                                 </button>
+                              </div>
+
+                              {/* Detailed Call Verdict & Metrics */}
+                              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                                <div className="p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20">
+                                  <div className="text-[11px] font-medium text-on-surface-variant">Call Status</div>
+                                  <div className="text-xs font-bold text-on-surface mt-0.5">
+                                    {formatEventLabel(call.callStatus || call.outcome)}
+                                  </div>
+                                </div>
+                                <div className="p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20">
+                                  <div className="text-[11px] font-medium text-on-surface-variant">Customer Response</div>
+                                  <div className="text-xs font-bold text-[#9a55ff] dark:text-[#da8cff] mt-0.5">
+                                    {formatEventLabel(call.customerResponse || "none")}
+                                  </div>
+                                </div>
+                                <div className="p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20">
+                                  <div className="text-[11px] font-medium text-on-surface-variant">DTMF Sequence</div>
+                                  <div className="text-xs font-bold text-on-surface mt-0.5 tabular-nums">
+                                    {call.dtmfKey || "None"}
+                                  </div>
+                                </div>
+                                <div className="p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20">
+                                  <div className="text-[11px] font-medium text-on-surface-variant">Duration / Billsec</div>
+                                  <div className="text-xs font-bold text-on-surface mt-0.5 tabular-nums">
+                                    {call.durationSec}s / {call.billsec ?? 0}s
+                                  </div>
+                                </div>
+                                <div className="p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20">
+                                  <div className="text-[11px] font-medium text-on-surface-variant">Price (Cost)</div>
+                                  <div className="text-xs font-bold text-on-surface mt-0.5 tabular-nums">
+                                    ৳ {(call.costAmount ?? 0).toFixed(2)}
+                                  </div>
+                                </div>
+                                <div className="p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20">
+                                  <div className="text-[11px] font-medium text-on-surface-variant">Attempt</div>
+                                  <div className="text-xs font-bold text-on-surface mt-0.5 tabular-nums">
+                                    #{call.attemptNumber || 1}
+                                  </div>
+                                </div>
                               </div>
 
                               <div className="space-y-2">

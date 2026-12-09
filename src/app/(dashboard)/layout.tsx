@@ -147,8 +147,15 @@ export default function DashboardLayout({
       try {
         await api.auth.me();
         if (active) setAuthChecked(true);
-      } catch {
+      } catch (err: any) {
+        const msg = String(err?.message || "").toLowerCase();
+        const isAuthFail = msg.includes("401") || msg.includes("unauthorized") || msg.includes("token") || msg.includes("session");
+        if (!isAuthFail) {
+          if (active) setAuthChecked(true);
+          return;
+        }
         clearAuthTokens();
+        await api.auth.logout().catch(() => {});
         if (active) router.replace("/login");
       }
     };

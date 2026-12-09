@@ -49,6 +49,7 @@ export interface BusinessStore {
   webhook_url?: string;
   callback_url?: string;
   callback_secret?: string;
+  order_status_actions?: Record<string, { label: string; action: "no_action" | "do_call" | "dont_call" }>;
   call_enabled?: boolean;
   instant_call?: boolean;
   concurrent_calls?: number;
@@ -92,12 +93,19 @@ export interface CallRecord {
   attemptNumber: number;
   durationSec: number;
   costAmount: number;
+  billsec?: number;
   startedAt?: string;
+  callSessionId?: string;
+  callStatus?: string;
+  customerResponse?: string;
   outcome:
     | "CONFIRMED"
     | "CANCELLED"
+    | "TRANSFERRED"
+    | "AGENT_CALL"
     | "NO_ANSWER"
     | "BUSY"
+    | "FAILED"
     | "RETRY_QUEUED"
     | "QUEUED"
     | "NO_FLOW";
@@ -191,6 +199,14 @@ export interface AgentItem {
   sip_extension: string;
   sip_username: string;
   sip_secret?: string;
+  extensions?: Array<{
+    id?: number;
+    extension?: string;
+    is_active?: boolean;
+    is_primary?: boolean;
+    sip_endpoint?: string;
+    sip_username?: string;
+  }>;
   status: string;
   availability_status: "available" | "busy" | "offline" | "paused";
   max_concurrent_calls: number;
@@ -397,6 +413,7 @@ export interface OrderItem {
   id: string;
   businessId?: string;
   externalOrderId: string;
+  externalOrderStatus?: string | null;
   customerName: string;
   customerPhone: string;
   deliveryAddress: string;
@@ -545,16 +562,34 @@ export async function apiClient<T>(
   // Handle Token Expiration (401) - do not refresh; clear tokens and redirect to /login
   const isLoginOrRefresh =
     endpoint.startsWith("/api/v1/auth/login") ||
+    endpoint.startsWith("/api/v1/auth/register") ||
     endpoint.startsWith("/api/v1/auth/refresh");
 
   if (res.status === 401 && !isLoginOrRefresh) {
-    clearAuthTokens();
-    if (
-      typeof window !== "undefined" &&
-      window.location.pathname !== "/" &&
-      !window.location.pathname.startsWith("/login")
-    ) {
-      window.location.href = "/login";
+    let sessionExpired = endpoint === "/api/v1/auth/me";
+    if (!sessionExpired) {
+      try {
+        const meCheck = await fetch(`${API_BASE_URL}/api/v1/auth/me`, { credentials: "include" });
+        sessionExpired = meCheck.status === 401;
+      } catch {
+        sessionExpired = false;
+      }
+    }
+    if (sessionExpired) {
+      clearAuthTokens();
+      try {
+        await fetch(`${API_BASE_URL}/api/v1/auth/logout`, { method: "POST", credentials: "include" });
+      } catch {
+        // ignore logout failure
+      }
+      if (
+        typeof window !== "undefined" &&
+        window.location.pathname !== "/" &&
+        !window.location.pathname.startsWith("/login") &&
+        !window.location.pathname.startsWith("/register")
+      ) {
+        window.location.href = "/login";
+      }
     }
   }
 
@@ -588,15 +623,21 @@ function normalizeCallRecord(raw: any): CallRecord {
   const rawOutcome = String(raw?.outcome || raw?.status || "").toUpperCase();
 
   let normalizedOutcome: CallRecord["outcome"] = "QUEUED";
-  if (["CONFIRMED", "CANCELLED", "NO_ANSWER", "BUSY", "RETRY_QUEUED", "QUEUED", "NO_FLOW"].includes(rawOutcome)) {
+  if (["CONFIRMED", "CANCELLED", "TRANSFERRED", "AGENT_CALL", "NO_ANSWER", "BUSY", "FAILED", "RETRY_QUEUED", "QUEUED", "NO_FLOW"].includes(rawOutcome)) {
     normalizedOutcome = rawOutcome as CallRecord["outcome"];
+  } else if (resp === "agent_call") {
+    normalizedOutcome = "AGENT_CALL";
   } else if (resp === "confirmed") {
     normalizedOutcome = "CONFIRMED";
   } else if (resp === "cancelled") {
     normalizedOutcome = "CANCELLED";
-  } else if (callSt === "busy") {
+  } else if (callSt === "transferred" || resp === "transferred") {
+    normalizedOutcome = "TRANSFERRED";
+  } else if (callSt === "busy" || resp === "busy") {
     normalizedOutcome = "BUSY";
-  } else if (callSt === "no_answer" || resp === "no_answer" || resp === "none" || callSt === "completed" || callSt === "failed") {
+  } else if (callSt === "failed") {
+    normalizedOutcome = "FAILED";
+  } else if (callSt === "no_answer" || resp === "hangup" || resp === "no_input" || resp === "transfer_failed" || resp === "transfer_timeout" || resp === "no_answer" || resp === "none" || callSt === "completed") {
     normalizedOutcome = "NO_ANSWER";
   }
 
@@ -616,8 +657,12 @@ function normalizeCallRecord(raw: any): CallRecord {
         (Array.isArray(raw?.attempts) && raw.attempts.length > 0 ? raw.attempts.length : 1)
     ),
     durationSec: Number(raw?.durationSec ?? raw?.duration_sec ?? raw?.duration_seconds ?? raw?.billsec ?? 0),
+    billsec: Number(raw?.billsec ?? 0),
     costAmount: Number(raw?.costAmount ?? raw?.cost_amount ?? 0),
     startedAt: raw?.startedAt ?? raw?.started_at ?? raw?.created_at ?? "",
+    callSessionId: raw?.callSessionId ?? raw?.call_session_id ? String(raw?.callSessionId ?? raw?.call_session_id) : undefined,
+    callStatus: callSt || undefined,
+    customerResponse: resp || undefined,
     outcome: normalizedOutcome,
     canRetry: Boolean(
       raw?.canRetry ??
@@ -686,6 +731,22 @@ export const api = {
       const data = await request<LoginResponse>("/api/v1/auth/login", {
         method: "POST",
         body: JSON.stringify({ email, password }),
+      });
+      if (typeof window !== "undefined") {
+        if (data.user) localStorage.setItem("dialyra_user", JSON.stringify(data.user));
+        if (Array.isArray(data.businesses) && data.businesses.length > 0) {
+          localStorage.setItem("dialyra_active_business_id", String(data.businesses[0].id));
+        } else {
+          localStorage.removeItem("dialyra_active_business_id");
+        }
+      }
+      return data;
+    },
+
+    async register(full_name: string, email: string, password: string): Promise<LoginResponse> {
+      const data = await request<LoginResponse>("/api/v1/auth/register", {
+        method: "POST",
+        body: JSON.stringify({ full_name, email, password }),
       });
       if (typeof window !== "undefined") {
         if (data.user) localStorage.setItem("dialyra_user", JSON.stringify(data.user));
@@ -984,6 +1045,32 @@ export const api = {
         body: JSON.stringify(payload || {}),
       });
     },
+
+    async replaceOldFlow(newFlowId: string | number, oldFlowId: string | number): Promise<{ success: boolean }> {
+      return request<{ success: boolean }>(`/api/v1/flows/${newFlowId}/replace/${oldFlowId}`, {
+        method: "POST",
+      });
+    },
+
+    async createAndPublish(payload: {
+      flow: { name: string; description: string };
+      start_node_key: string;
+      nodes: Array<{ node_key: string; node_type: string; name: string; config: Record<string, unknown> }>;
+      edges: Array<{
+        source_node_key: string;
+        target_node_key: string;
+        condition_type: string;
+        condition_value?: string;
+        priority: number;
+      }>;
+      replace_flow_id?: number;
+      cleanup_draft_id?: number;
+    }): Promise<any> {
+      return request("/api/v1/flows/create-and-publish", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    },
   },
 
   // 4. Business Settings & Calling Hours
@@ -1194,6 +1281,18 @@ export const api = {
         method: "DELETE",
       });
     },
+    async originateCall(payload: {
+      order_id?: number;
+      from_extension: string;
+      to: string;
+      to_type?: "external_number" | "extension";
+      timeout_seconds?: number;
+    }): Promise<any> {
+      return request("/api/v1/agents/calls/originate", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    },
   },
 
   // 8. Extensions
@@ -1306,6 +1405,7 @@ export const api = {
           id: String(o.id),
           businessId: o.businessId ? String(o.businessId) : undefined,
           externalOrderId: String(o.externalOrderId || o.external_order_id || o.id),
+          externalOrderStatus: o.externalOrderStatus || o.external_order_status || null,
           customerName: String(o.customerName || o.customer_name || "Customer"),
           customerPhone: String(o.customerPhone || o.customer_phone || ""),
           deliveryAddress: String(o.deliveryAddress || o.delivery_address || ""),
@@ -1327,6 +1427,16 @@ export const api = {
       total: number;
     }> {
       return fetchAllPages((page, limit) => api.orders.list({ ...params, page, limit }));
+    },
+
+    async updateExternalStatus(
+      orderId: string,
+      externalOrderStatus: string
+    ): Promise<{ success: boolean; order_id: string; external_order_status: string }> {
+      return request(`/api/v1/orders/${encodeURIComponent(orderId)}/external-status`, {
+        method: "PATCH",
+        body: JSON.stringify({ external_order_status: externalOrderStatus }),
+      });
     },
 
     async updateFlow(orderId: string | number, flowId: string | number): Promise<{ success: boolean; resolved_flow_id: number }> {

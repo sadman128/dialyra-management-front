@@ -68,20 +68,20 @@ export function LandingNavbar() {
         {/* Desktop CTA (Login / Console only, no registration) */}
         <div className="hidden md:flex items-center">
           <Link
-            href="/login"
+            href="/register"
             className="px-5 py-2.5 rounded-full btn-gradient-primary text-white text-sm font-semibold shadow-sm"
           >
-            Open Console
+            Registration
           </Link>
         </div>
 
         {/* Mobile Controls */}
         <div className="md:hidden flex items-center gap-2">
           <Link
-            href="/login"
+            href="/register"
             className="px-4 py-1.5 rounded-full btn-gradient-primary text-white text-xs font-semibold"
           >
-            Open Console
+            Registration
           </Link>
           <button
             type="button"

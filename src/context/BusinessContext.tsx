@@ -160,9 +160,26 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
         api.businesses.list(),
       ]);
 
-      if (meRes.status === "rejected" && bizRes.status === "rejected") {
+      if (meRes.status === "rejected") {
+        const msg = String((meRes.reason as any)?.message || "").toLowerCase();
+        const isAuthFail = msg.includes("401") || msg.includes("unauthorized") || msg.includes("token") || msg.includes("session");
+        if (!isAuthFail) {
+          return;
+        }
         setCurrentUser(null);
         setBusinesses([]);
+        if (typeof window !== "undefined") {
+          localStorage.removeItem("dialyra_user");
+          localStorage.removeItem("dialyra_active_business_id");
+          await api.auth.logout().catch(() => {});
+          if (
+            window.location.pathname !== "/" &&
+            !window.location.pathname.startsWith("/login") &&
+            !window.location.pathname.startsWith("/register")
+          ) {
+            window.location.href = "/login";
+          }
+        }
         return;
       }
 
@@ -171,6 +188,9 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
 
       if (meRes.status === "fulfilled" && meRes.value?.user) {
         setCurrentUser(meRes.value.user);
+        if (typeof window !== "undefined") {
+          localStorage.setItem("dialyra_user", JSON.stringify(meRes.value.user));
+        }
         if (Array.isArray(meRes.value.user.allowed_business_ids)) {
           allowedIds = meRes.value.user.allowed_business_ids.map(String);
         }
@@ -214,6 +234,7 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
           setAllProducts([]);
           setAudioAssets([]);
           setAccountBalance(0);
+          showToast("No business found. Create a business to get started.", "info");
         }
       } else {
         if (serverActiveId && typeof window !== "undefined") {
@@ -251,7 +272,7 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
   const hasLoadedRef = useRef(false);
 
   useEffect(() => {
-    if (pathname === "/" || pathname.startsWith("/login")) {
+    if (pathname === "/" || pathname.startsWith("/login") || pathname.startsWith("/register")) {
       hasLoadedRef.current = false;
       return;
     }

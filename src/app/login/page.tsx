@@ -23,7 +23,10 @@ export default function LoginPage() {
     let active = true;
     api.auth
       .me()
-      .then(() => {
+      .then((res) => {
+        if (res?.user && typeof window !== "undefined") {
+          localStorage.setItem("dialyra_user", JSON.stringify(res.user));
+        }
         if (active) router.replace("/dashboard");
       })
       .catch(() => {
@@ -188,7 +191,10 @@ export default function LoginPage() {
         {/* Footer Links */}
         <div className="mt-6 text-center space-y-2 text-xs">
           <p className="text-slate-500 dark:text-zinc-500 font-medium">
-            Need an account? Contact your Dialyra administrator.
+            Don&apos;t have an account?{" "}
+            <Link href="/register" className="font-bold text-[#9a55ff] hover:underline">
+              Registration
+            </Link>
           </p>
           <p>
             <Link
