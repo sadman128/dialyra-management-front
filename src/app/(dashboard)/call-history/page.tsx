@@ -219,7 +219,7 @@ export default function CallHistoryPage() {
         "Customer Name",
         "Customer Phone",
         "Flow",
-        "DTMF Sequence",
+        "Key Sequence",
         "Attempt #",
         "Duration (s)",
         "Billsec (s)",
@@ -363,7 +363,7 @@ export default function CallHistoryPage() {
                 <th className="px-5 py-3">Order ID</th>
                 <th className="px-5 py-3">Customer Name</th>
                 <th className="px-5 py-3">Phone</th>
-                <th className="px-5 py-3">DTMF Key</th>
+                <th className="px-5 py-3">Key</th>
                 <th className="px-5 py-3">Attempt #</th>
                 <th className="px-5 py-3">Duration</th>
                 <th className="px-5 py-3">Cost</th>
@@ -539,7 +539,7 @@ export default function CallHistoryPage() {
                                   </div>
                                 </div>
                                 <div className="p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20">
-                                  <div className="text-[11px] font-medium text-on-surface-variant">DTMF Sequence</div>
+                                  <div className="text-[11px] font-medium text-on-surface-variant">Key Sequence</div>
                                   <div className="text-xs font-bold text-on-surface mt-0.5 tabular-nums">
                                     {call.dtmfKey || "None"}
                                   </div>
