@@ -481,11 +481,7 @@ export default function OrdersPage() {
                     statusLower === "busy" ||
                     statusLower === "failed" ||
                     statusLower === "retry_scheduled";
-                  const canChangeFlow =
-                    statusLower === "no_auto_call" ||
-                    statusLower === "pending" ||
-                    statusLower === "dnc" ||
-                    statusLower === "call_suppressed";
+                  const canChangeFlow = !["queued", "calling", "engaged", "confirmed", "cancelled", "transferred"].includes(statusLower);
                   const matchedFlow = businessFlows.find(
                     (f) => String(f.id) === String(order.resolvedFlowId)
                   );
@@ -525,13 +521,13 @@ export default function OrdersPage() {
                               onChange={(e) => handleFlowChange(order, e.target.value)}
                               className="w-full appearance-none pl-3 pr-8 py-1.5 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                             >
-                              {businessFlows
-                                .filter((flow: any) => flow.status === "published")
-                                .map((flow) => (
-                                  <option key={flow.id} value={flow.id}>
-                                    {flow.name}
-                                  </option>
-                                ))}
+                                {businessFlows
+                                  .filter((flow: any) => flow.status === "published")
+                                  .map((flow) => (
+                                    <option key={flow.id} value={flow.id}>
+                                      {flow.name} (#{flow.id})
+                                    </option>
+                                  ))}
                             </select>
                             <ChevronDown
                               size={13}
@@ -540,7 +536,7 @@ export default function OrdersPage() {
                           </div>
                         ) : (
                           <span className="text-xs sm:text-sm font-medium text-on-surface-variant">
-                            {matchedFlow?.name || (order.resolvedFlowId ? `Flow #${order.resolvedFlowId}` : "—")}
+                            {matchedFlow ? `${matchedFlow.name} (#${matchedFlow.id})` : (order.resolvedFlowId ? `Flow #${order.resolvedFlowId}` : "—")}
                           </span>
                         )}
                       </td>

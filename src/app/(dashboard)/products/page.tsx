@@ -452,7 +452,7 @@ export default function ProductsPage() {
                 <option value="all">All Flows</option>
                 {businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
                   <option key={flow.id} value={flow.id}>
-                    {flow.name} {flow.isDefault ? "(Default)" : ""}
+                    {flow.name} (#{flow.id}) {flow.isDefault ? "(Default)" : ""}
                   </option>
                 ))}
               </select>
@@ -495,7 +495,7 @@ export default function ProductsPage() {
               >
                 {businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
                   <option key={flow.id} value={flow.id}>
-                    {flow.name} {flow.isDefault ? "(Default)" : ""}
+                    {flow.name} (#{flow.id}) {flow.isDefault ? "(Default)" : ""}
                   </option>
                 ))}
               </select>
@@ -630,7 +630,7 @@ export default function ProductsPage() {
                             >
                               {businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
                                 <option key={flow.id} value={flow.id}>
-                                  {flow.name} {flow.isDefault ? "(Default)" : ""}
+                                  {flow.name} (#{flow.id}) {flow.isDefault ? "(Default)" : ""}
                                 </option>
                               ))}
                             </select>
@@ -765,7 +765,7 @@ export default function ProductsPage() {
                 >
                   {businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
                     <option key={flow.id} value={flow.id}>
-                      {flow.name} {flow.isDefault ? "(Default Flow)" : ""}
+                      {flow.name} (#{flow.id}) {flow.isDefault ? "(Default Flow)" : ""}
                     </option>
                   ))}
                 </select>
@@ -872,7 +872,7 @@ export default function ProductsPage() {
                 >
                   {businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
                     <option key={flow.id} value={flow.id}>
-                      {flow.name} {flow.isDefault ? "(Default Flow)" : ""}
+                      {flow.name} (#{flow.id}) {flow.isDefault ? "(Default Flow)" : ""}
                     </option>
                   ))}
                 </select>
@@ -993,7 +993,7 @@ export default function ProductsPage() {
                     <div key={i} className="text-[11px] flex items-center justify-between py-1 text-on-surface-variant border-b border-outline-variant/10 last:border-none">
                       <span className="font-mono font-bold text-on-surface">{r.productId}</span>
                       <span className="truncate max-w-[160px]">{r.name}</span>
-                      <span className="text-[#9a55ff] font-semibold truncate max-w-[120px]">{r.flowName}</span>
+                      <span className="text-[#9a55ff] font-semibold truncate max-w-[160px]">{r.flowName} (#{r.flowId})</span>
                     </div>
                   ))}
                 </div>

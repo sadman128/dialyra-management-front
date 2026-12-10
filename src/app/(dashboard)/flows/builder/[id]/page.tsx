@@ -1588,7 +1588,7 @@ export default function FlowBuilderPage() {
         await api.flows.update(targetId, flowPayload);
       }
 
-      await refreshWorkspace();
+      refreshWorkspace().catch(() => {});
       showToast("Flow draft saved to Main Engine", "success");
       if (isNewFlow && targetId) {
         router.replace(`/flows/builder/${targetId}`);
@@ -1705,7 +1705,7 @@ export default function FlowBuilderPage() {
       loadedFlowStatusRef.current = "published";
       createdFlowIdRef.current = "";
       originalPublishedFlowIdRef.current = "";
-      await refreshWorkspace();
+      refreshWorkspace().catch(() => {});
       showToast("Flow published and active for calls.", "success");
       router.push("/flows");
     } catch (err: any) {

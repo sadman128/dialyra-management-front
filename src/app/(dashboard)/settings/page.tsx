@@ -192,6 +192,7 @@ export default function SettingsPage() {
   const [otpTimer, setOtpTimer] = useState(30);
 
   const [dncToRemove, setDncToRemove] = useState<{ id: string; phone: string } | null>(null);
+  const [showCallbackSpec, setShowCallbackSpec] = useState(false);
 
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1152,7 +1153,7 @@ export default function SettingsPage() {
                         </option>
                         {businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
                           <option key={flow.id} value={flow.id}>
-                            {flow.name}
+                            {flow.name} (#{flow.id})
                           </option>
                         ))}
                       </select>
@@ -1985,6 +1986,16 @@ export default function SettingsPage() {
             </div>
 
             {/* Developer Integration Specification */}
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowCallbackSpec((prev) => !prev)}
+                className="text-xs font-semibold text-[#9a55ff] hover:underline underline-offset-4 cursor-pointer"
+              >
+                {showCallbackSpec ? "Hide Developer Callback Specification" : "Show Developer Callback Specification"}
+              </button>
+            </div>
+            {showCallbackSpec && (
             <div className="p-4 rounded-xl bg-surface-container-low/60 border border-outline-variant/25 space-y-4 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-bold text-on-surface">Developer Callback Specification</span>
@@ -2088,6 +2099,7 @@ export default function SettingsPage() {
                 <code>X-Dialyra-Signature</code> (prefixed with <code>sha256=</code>) using constant-time comparison.
               </p>
             </div>
+            )}
           </div>
         </div>
       )}
@@ -2152,7 +2164,7 @@ export default function SettingsPage() {
                 ) : (
                   businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
                     <option key={flow.id} value={flow.id}>
-                      {flow.name}
+                      {flow.name} (#{flow.id})
                     </option>
                   ))
                 )}

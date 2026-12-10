@@ -4,7 +4,8 @@
  * Never calls Main Engine directly. Attaches Bearer access_token and X-Business-ID on every request.
  */
 
-export const API_BASE_URL = process.env.BACKEND_URL || "";
+export const API_BASE_URL =
+  typeof window !== "undefined" ? "" : (process.env.BACKEND_URL || "");
 
 // ==========================================
 // DOMAIN TYPES
@@ -88,6 +89,7 @@ export interface CallRecord {
   customerName: string;
   normalizedPhone: string;
   orderAmount: string;
+  flowId?: string;
   flowName: string;
   dtmfKey: string;
   attemptNumber: number;
@@ -548,16 +550,30 @@ export async function apiClient<T>(
       headers["Content-Type"] = "application/json";
     }
 
-    if (API_BASE_URL.includes("ngrok")) {
+    if ((process.env.BACKEND_URL || "").includes("ngrok")) {
       headers["ngrok-skip-browser-warning"] = "true";
     }
 
-    let res = await fetch(`${API_BASE_URL}${endpoint}`, {
-      ...options,
-      body,
-      headers,
-      credentials: "include",
-    });
+    const method = (options.method || "GET").toUpperCase();
+    const doFetch = () =>
+      fetch(`${API_BASE_URL}${endpoint}`, {
+        ...options,
+        body,
+        headers,
+        credentials: "include",
+      });
+
+    let res: Response;
+    try {
+      res = await doFetch();
+    } catch (err) {
+      if (method === "GET") {
+        await new Promise((r) => setTimeout(r, 250));
+        res = await doFetch();
+      } else {
+        throw err;
+      }
+    }
 
   // Handle Token Expiration (401) - do not refresh; clear tokens and redirect to /login
   const isLoginOrRefresh =
@@ -649,6 +665,7 @@ function normalizeCallRecord(raw: any): CallRecord {
     customerName: String(raw?.customerName ?? raw?.customer_name ?? "Customer"),
     normalizedPhone: String(raw?.normalizedPhone ?? raw?.normalized_phone ?? raw?.customer_phone ?? raw?.phone ?? raw?.dialed_number ?? ""),
     orderAmount: String(raw?.orderAmount ?? raw?.order_amount ?? raw?.order_total ?? raw?.formatted_amount ?? "—"),
+    flowId: raw?.flow_id != null ? String(raw.flow_id) : raw?.flowId != null ? String(raw.flowId) : undefined,
     flowName: String(raw?.flowName ?? raw?.flow_name ?? (raw?.flow_id ? `Flow #${raw.flow_id}` : "Default Flow")),
     dtmfKey: String(raw?.dtmfKey ?? raw?.dtmf_key ?? raw?.dtmf_value ?? ""),
     attemptNumber: Number(

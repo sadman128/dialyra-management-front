@@ -3,8 +3,11 @@ node_modules/
 .pnp
 .pnp.js
 
-# testing screenshots
+# testing screenshots & playwright
 test-screenshots/
+playwright-report/
+test-results/
+blob-report/
 
 # next.js build output
 .next/

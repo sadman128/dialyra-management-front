@@ -132,7 +132,7 @@ export default function BusinessesPage() {
         timezone: newStoreTimezone,
         allow_global_sip_fallback: false,
       });
-      await refreshWorkspace();
+      refreshWorkspace().catch(() => {});
       if (created?.id) {
         setActiveBusinessId(String(created.id));
         await api.settings

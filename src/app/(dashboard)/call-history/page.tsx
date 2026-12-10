@@ -55,7 +55,7 @@ function formatEventLabel(value?: string) {
 }
 
 export default function CallHistoryPage() {
-  const { activeBusiness, calls, callsTotal, refreshCalls, showToast } = useBusiness();
+  const { activeBusiness, businessFlows, calls, callsTotal, refreshCalls, showToast } = useBusiness();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [expandedCallId, setExpandedCallId] = useState<string | null>(null);
@@ -209,28 +209,66 @@ export default function CallHistoryPage() {
       }
     }
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const headers = "Order ID,Customer,Phone,DTMF Key,Attempts,Duration(s),Cost,Outcome,Started At\n";
+    const headers =
+      [
+        "Call Record ID",
+        "Session ID",
+        "Order ID",
+        "Internal Order ID",
+        "Order Amount",
+        "Customer Name",
+        "Customer Phone",
+        "Flow",
+        "DTMF Sequence",
+        "Attempt #",
+        "Duration (s)",
+        "Billsec (s)",
+        "Cost (BDT)",
+        "Call Status",
+        "Customer Response",
+        "Outcome",
+        "Started At",
+        "Created At",
+      ].join(",") + "\n";
+
     const rows = exportRows
-      .map(
-        (c) =>
-          [
-            esc(c.externalOrderId || c.orderId),
-            esc(c.customerName),
-            esc(c.normalizedPhone),
-            esc(c.dtmfKey || "None"),
-            esc(c.attemptNumber),
-            esc(c.durationSec),
-            esc(c.costAmount),
-            esc(c.outcome),
-            esc(c.startedAt || c.createdAt),
-          ].join(",")
-      )
+      .map((c) => {
+        const mf = c.flowId ? businessFlows.find((f) => String(f.id) === String(c.flowId)) : null;
+        const flowLabel = mf ? `${mf.name} (#${mf.id})` : c.flowId ? `Flow #${c.flowId}` : c.flowName || "Default Flow";
+        return [
+          esc(c.id),
+          esc(c.callSessionId || ""),
+          esc(c.externalOrderId || c.orderId),
+          esc(c.orderId),
+          esc(c.orderAmount || ""),
+          esc(c.customerName),
+          esc(c.normalizedPhone),
+          esc(flowLabel),
+          esc(c.dtmfKey || "None"),
+          esc(c.attemptNumber),
+          esc(c.durationSec),
+          esc(c.billsec ?? 0),
+          esc((c.costAmount ?? 0).toFixed(2)),
+          esc(c.callStatus || c.outcome),
+          esc(c.customerResponse || "none"),
+          esc(formatOutcomeLabel(c.outcome)),
+          esc(c.startedAt || c.createdAt),
+          esc(c.createdAt),
+        ].join(",");
+      })
       .join("\n");
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const ts = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+    const bizSlug =
+      String(activeBusiness?.name || "dialyra")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "") || "dialyra";
     const blob = new Blob([headers + rows], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.setAttribute("download", `dialyra_call_history_${Date.now()}.csv`);
+    link.setAttribute("download", `${bizSlug}_${ts}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -453,7 +491,16 @@ export default function CallHistoryPage() {
                                     </span>
                                   )}
                                   <span className="text-[11px] font-mono text-on-surface-variant bg-surface-container-low px-2 py-0.5 rounded-md border border-outline-variant/20">
-                                    {call.flowName || "Default Flow"}
+                                    {(() => {
+                                      const mf = call.flowId
+                                        ? businessFlows.find((f) => String(f.id) === String(call.flowId))
+                                        : null;
+                                      return mf
+                                        ? `${mf.name} (#${mf.id})`
+                                        : call.flowId
+                                          ? `Flow #${call.flowId}`
+                                          : call.flowName || "Default Flow";
+                                    })()}
                                   </span>
                                 </div>
                                 <button

@@ -44,6 +44,10 @@ export default function FlowsPage() {
   const { businessFlows, defaultFlow, refreshWorkspace, showToast } = useBusiness();
 
   const [expandedFlowIds, setExpandedFlowIds] = useState<Record<string, boolean>>({});
+  const [flowDetailsCache, setFlowDetailsCache] = useState<
+    Record<string, { dtmfNodes: DtmfNode[]; greeting?: string; start_node_id?: any; version?: string }>
+  >({});
+  const [loadingFlowIds, setLoadingFlowIds] = useState<Record<string, boolean>>({});
   const [flowToDelete, setFlowToDelete] = useState<FlowItem | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -54,7 +58,7 @@ export default function FlowsPage() {
       await api.flows.delete(flowToDelete.id);
       showToast(`Deleted flow "${flowToDelete.name}" from Main Engine`, "success");
       setFlowToDelete(null);
-      await refreshWorkspace();
+      refreshWorkspace().catch(() => {});
     } catch (err: any) {
       showToast(err?.message || "Failed to delete flow.", "error");
     } finally {
@@ -62,11 +66,158 @@ export default function FlowsPage() {
     }
   };
 
-  const toggleExpand = (flowId: string) => {
+  const extractGraphDetails = (raw: any): { dtmfNodes: DtmfNode[]; greeting?: string; start_node_id?: any; version?: string } => {
+    const nodes: any[] = Array.isArray(raw?.nodes) ? raw.nodes : Array.isArray(raw?.nodes?.items) ? raw.nodes.items : [];
+    const edges: any[] = Array.isArray(raw?.edges) ? raw.edges : Array.isArray(raw?.edges?.items) ? raw.edges.items : [];
+
+    const nodeById = new Map<string, any>();
+    const nodeByKey = new Map<string, any>();
+    for (const n of nodes) {
+      if (n?.id != null) nodeById.set(String(n.id), n);
+      if (n?.node_key) nodeByKey.set(String(n.node_key), n);
+    }
+
+    const resolveTarget = (edge: any) => {
+      if (!edge) return null;
+      if (edge.target_node_id != null && nodeById.has(String(edge.target_node_id))) {
+        return nodeById.get(String(edge.target_node_id));
+      }
+      if (edge.target_node_key && nodeByKey.has(String(edge.target_node_key))) {
+        return nodeByKey.get(String(edge.target_node_key));
+      }
+      return null;
+    };
+
+    const getOutgoing = (node: any) =>
+      edges
+        .filter((e) => {
+          const byId = node?.id != null && e.source_node_id != null && String(e.source_node_id) === String(node.id);
+          const byKey = node?.node_key && e.source_node_key && String(e.source_node_key) === String(node.node_key);
+          return byId || byKey;
+        })
+        .sort((a, b) => Number(a.priority || 1) - Number(b.priority || 1));
+
+    const startNode =
+      (raw?.start_node_id != null && nodeById.get(String(raw.start_node_id))) ||
+      nodes.find((n) => n.is_start) ||
+      nodes[0];
+    const greeting =
+      startNode?.config?.tts_text ||
+      startNode?.config?.text ||
+      startNode?.name ||
+      raw?.description ||
+      undefined;
+
+    const dtmfEdges = edges.filter(
+      (e) => String(e?.condition_type || "").toLowerCase() === "dtmf" && String(e?.condition_value ?? "").trim() !== ""
+    );
+
+    const seenKeys = new Map<string, DtmfNode>();
+    for (const dtmfEdge of dtmfEdges) {
+      const digit = String(dtmfEdge.condition_value).trim();
+      let cur = resolveTarget(dtmfEdge);
+      let firstPlayNode: any = null;
+      let resolved: DtmfNode | null = null;
+
+      for (let hop = 0; hop < 8 && cur; hop++) {
+        const t = String(cur.node_type || "").toLowerCase();
+        const cfg = cur.config || {};
+        if (t === "play_audio" && !firstPlayNode) {
+          firstPlayNode = cur;
+        }
+        if (t === "set_variable") {
+          const val = String(cfg.value || cfg.variables?.order_action || "").toLowerCase().trim();
+          if (val === "confirmed" || val === "confirm") {
+            resolved = { key: digit, label: "Confirm Order", action: "CONFIRMED", icon: "check_circle", color: "emerald" };
+            break;
+          }
+          if (val === "cancelled" || val === "cancel") {
+            resolved = { key: digit, label: "Cancel Order", action: "CANCELLED", icon: "cancel", color: "rose" };
+            break;
+          }
+        }
+        if (t === "transfer_call") {
+          const targetLabel = cfg.department_id
+            ? `Transfer to Dept #${cfg.department_id}`
+            : cfg.agent_id
+            ? `Transfer to Agent #${cfg.agent_id}`
+            : cfg.queue_id
+            ? `Transfer to Queue #${cfg.queue_id}`
+            : "Transfer Call";
+          resolved = {
+            key: digit,
+            label: cur.name || "Transfer Call",
+            action: targetLabel,
+            icon: "headset_mic",
+            color: "purple",
+          };
+          break;
+        }
+        if (t === "gather_input" && hop > 0) {
+          resolved = {
+            key: digit,
+            label: cur.name || "Sub-Menu",
+            action: "Open Sub-Menu",
+            icon: "rotate_ccw",
+            color: "amber",
+          };
+          break;
+        }
+        const nextEdge = getOutgoing(cur).find((e) => ["always", "completed"].includes(String(e.condition_type || "always"))) || getOutgoing(cur)[0];
+        cur = resolveTarget(nextEdge);
+      }
+
+      if (!resolved) {
+        const label = firstPlayNode?.name || resolveTarget(dtmfEdge)?.name || `Key ${digit} Action`;
+        resolved = {
+          key: digit,
+          label,
+          action: firstPlayNode?.config?.tts_text ? String(firstPlayNode.config.tts_text).slice(0, 48) : "Custom Action",
+          icon: "rotate_ccw",
+          color: "amber",
+        };
+      }
+
+      if (!seenKeys.has(digit)) {
+        seenKeys.set(digit, resolved);
+      }
+    }
+
+    const dtmfNodes = Array.from(seenKeys.values()).sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }));
+    return {
+      dtmfNodes,
+      greeting,
+      start_node_id: raw?.start_node_id,
+      version: raw?.version != null ? String(raw.version) : undefined,
+    };
+  };
+
+  const toggleExpand = async (flowId: string) => {
+    const willExpand = !expandedFlowIds[flowId];
     setExpandedFlowIds((prev) => ({
       ...prev,
-      [flowId]: !prev[flowId],
+      [flowId]: willExpand,
     }));
+
+    if (willExpand && !flowDetailsCache[flowId] && !loadingFlowIds[flowId]) {
+      setLoadingFlowIds((prev) => ({ ...prev, [flowId]: true }));
+      try {
+        const [fullFlow, graph] = await Promise.all([
+          api.flows.get(flowId).catch(() => null),
+          api.flows.getNodes(flowId),
+        ]);
+        const details = extractGraphDetails({
+          ...(fullFlow || {}),
+          nodes: graph?.nodes || fullFlow?.nodes || [],
+          edges: graph?.edges || fullFlow?.edges || [],
+        });
+        setFlowDetailsCache((prev) => ({ ...prev, [flowId]: details }));
+      } catch {
+        // leave fallback if flow details fail to load
+      } finally {
+        setLoadingFlowIds((prev) => ({ ...prev, [flowId]: false }));
+      }
+    }
   };
 
   // Close modals on focus loss or Escape
@@ -106,28 +257,33 @@ export default function FlowsPage() {
   const currentFlows: FlowItem[] = businessFlows
     .filter((f: any) => f.status !== "archived")
     .sort((a: any, b: any) => Number(a.id) - Number(b.id))
-    .map((f: any) => ({
-    id: String(f.id),
-    businessId: String(f.businessId || f.business_id || ""),
-    name: f.name,
-    version: String(f.version ?? "1"),
-    status: f.status || "draft",
-    start_node_id: f.start_node_id ?? null,
-    published_at: f.published_at ?? null,
-    updated_at: f.updated_at ?? null,
-    description: f.description || f.greetingText || "IVR order confirmation flow",
-    isDefault: f.isDefault || defaultFlow?.id === f.id,
-    dialyraId: String(f.flowNumber || f.id),
-    rule: f.isDefault || defaultFlow?.id === f.id ? "Default Store Flow" : "Product-Mapped Flow",
-    greeting: f.greetingText || "Press 1 to confirm, 2 to cancel.",
-    dtmfNodes: (f.dtmfMappings || []).map((m: any) => ({
-      key: m.key,
-      label: m.label || m.action,
-      action: m.targetName || m.action,
-      icon: m.action === "CONFIRM" ? "check_circle" : m.action === "CANCEL" ? "cancel" : "headset_mic",
-      color: m.action === "CONFIRM" ? "emerald" : m.action === "CANCEL" ? "rose" : "purple",
-    })),
-  }));
+    .map((f: any) => {
+    const cached = flowDetailsCache[String(f.id)];
+    return {
+      id: String(f.id),
+      businessId: String(f.businessId || f.business_id || ""),
+      name: f.name,
+      version: cached?.version ?? String(f.version ?? "1"),
+      status: f.status || "draft",
+      start_node_id: cached?.start_node_id ?? f.start_node_id ?? null,
+      published_at: f.published_at ?? null,
+      updated_at: f.updated_at ?? null,
+      description: f.description || f.greetingText || "IVR order confirmation flow",
+      isDefault: f.isDefault || defaultFlow?.id === f.id,
+      dialyraId: String(f.flowNumber || f.id),
+      rule: f.isDefault || defaultFlow?.id === f.id ? "Default Store Flow" : "Product-Mapped Flow",
+      greeting: cached?.greeting || f.greetingText || "IVR greeting audio",
+      dtmfNodes: cached
+        ? cached.dtmfNodes
+        : (f.dtmfMappings || []).map((m: any) => ({
+            key: m.key,
+            label: m.label || m.action,
+            action: m.targetName || m.action,
+            icon: m.action === "CONFIRM" ? "check_circle" : m.action === "CANCEL" ? "cancel" : "headset_mic",
+            color: m.action === "CONFIRM" ? "emerald" : m.action === "CANCEL" ? "rose" : "purple",
+          })),
+    };
+  });
 
   const getNodeColorClass = (color: DtmfNode["color"]) => {
     switch (color) {
@@ -384,6 +540,15 @@ export default function FlowsPage() {
                                 <span className="text-xs font-semibold text-on-surface-variant block mb-2">
                                   Keypad actions (DTMF)
                                 </span>
+                                {loadingFlowIds[flow.id] ? (
+                                  <div className="text-xs text-on-surface-variant py-2">
+                                    Loading actual keypad actions...
+                                  </div>
+                                ) : flow.dtmfNodes.length === 0 ? (
+                                  <div className="text-xs text-on-surface-variant py-2">
+                                    No keypad actions configured in this flow.
+                                  </div>
+                                ) : (
                                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
                                   {flow.dtmfNodes.map((node) => {
                                     const colors = getNodeColorClass(node.color);
@@ -420,6 +585,7 @@ export default function FlowsPage() {
                                     );
                                   })}
                                 </div>
+                                )}
                               </div>
                             </div>
                           </td>

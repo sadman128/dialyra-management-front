@@ -157,19 +157,25 @@ export default function DashboardPage() {
 
   const [timeframe, setTimeframe] = useState<TimeframeKey>("all_time");
   const [liveMetrics, setLiveMetrics] = useState<DashboardMetrics | null>(null);
+  const [metricsLoading, setMetricsLoading] = useState<boolean>(true);
 
   useEffect(() => {
     if (!activeBusiness?.id) {
       setLiveMetrics(null);
+      setMetricsLoading(false);
       return;
     }
     let active = true;
+    setMetricsLoading(true);
     api.dashboard
       .getMetrics(timeframe)
       .then((data) => {
         if (active && data) setLiveMetrics(data);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setMetricsLoading(false);
+      });
     return () => {
       active = false;
     };
@@ -330,11 +336,21 @@ export default function DashboardPage() {
               </div>
 
               <span className="px-2.5 sm:px-3 py-1 rounded-full bg-[#07cdae] text-xs font-semibold text-white shadow-xs shrink-0 tabular-nums">
-                {confirmedPercent.toFixed(1)}% Confirmed
+                {metricsLoading && !liveMetrics ? "Loading..." : `${confirmedPercent.toFixed(1)}% Confirmed`}
               </span>
             </div>
           </div>
 
+          {metricsLoading && !liveMetrics ? (
+            <div className="py-10 flex items-center justify-center">
+              <div className="w-full grid grid-cols-2 sm:grid-cols-4 gap-3 animate-pulse">
+                <div className="h-24 rounded-2xl bg-surface-container-low" />
+                <div className="h-24 rounded-2xl bg-surface-container-low" />
+                <div className="h-24 rounded-2xl bg-surface-container-low" />
+                <div className="h-24 rounded-2xl bg-surface-container-low" />
+              </div>
+            </div>
+          ) : (
           <div className="flex flex-col md:grid md:grid-cols-12 gap-4 items-center py-2 sm:py-3 transition-all duration-300 w-full min-w-0">
             <div
               className={`md:col-span-5 md:order-1 order-3 flex-col items-center justify-center transition-all duration-300 w-full min-w-0 ${
@@ -434,6 +450,7 @@ export default function DashboardPage() {
               </div>
             </div>
           </div>
+          )}
         </div>
 
         <div className="bg-white dark:bg-[#121215] rounded-2xl p-3 sm:p-4 shadow-sm border border-outline-variant/30 dark:border-zinc-800/80 flex flex-col justify-between gap-2.5 transition-all w-full min-w-0">
