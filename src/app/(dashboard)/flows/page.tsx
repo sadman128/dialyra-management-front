@@ -269,9 +269,9 @@ export default function FlowsPage() {
       published_at: f.published_at ?? null,
       updated_at: f.updated_at ?? null,
       description: f.description || f.greetingText || "IVR order confirmation flow",
-      isDefault: f.isDefault || defaultFlow?.id === f.id,
+      isDefault: defaultFlow ? defaultFlow.id === f.id : false,
       dialyraId: String(f.flowNumber || f.id),
-      rule: f.isDefault || defaultFlow?.id === f.id ? "Default Store Flow" : "Product-Mapped Flow",
+      rule: defaultFlow?.id === f.id ? "Default Store Flow" : "Product-Mapped Flow",
       greeting: cached?.greeting || f.greetingText || "IVR greeting audio",
       dtmfNodes: cached
         ? cached.dtmfNodes
