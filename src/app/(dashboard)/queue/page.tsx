@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useBusiness } from "@/context/BusinessContext";
 import { api, formatOrderDisplay } from "@/services/api";
+import { formatBDT } from "@/utils/date";
 import { RefreshCw, Clock, PhoneOff, XCircle, Loader2 } from "lucide-react";
 
 interface QueueItem {
@@ -65,7 +66,7 @@ export default function CallQueuePage() {
               flowName: matchedFlow?.name || item.flow_name || (item.flow_id ? `Flow #${item.flow_id}` : "Default flow"),
               attempts: `${item.attempts ?? 0}/${item.max_attempts ?? 3}`,
               nextRetryTime: item.next_attempt_at
-                ? new Date(item.next_attempt_at).toLocaleString()
+                ? formatBDT(item.next_attempt_at)
                 : "Pending",
               status: String(item.status || "queued"),
             };

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useBusiness } from "@/context/BusinessContext";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { api } from "@/services/api";
+import { formatBDT } from "@/utils/date";
 import {
   GitBranch,
   Plus,
@@ -504,13 +505,13 @@ export default function FlowsPage() {
                                 <div>
                                   <span className="text-on-surface-variant block">Published At</span>
                                   <span className="font-mono text-on-surface">
-                                    {(flow as any).published_at ? new Date((flow as any).published_at).toLocaleString() : "—"}
+                                    {(flow as any).published_at ? formatBDT((flow as any).published_at) : "—"}
                                   </span>
                                 </div>
                                 <div>
                                   <span className="text-on-surface-variant block">Updated At</span>
                                   <span className="font-mono text-on-surface">
-                                    {(flow as any).updated_at ? new Date((flow as any).updated_at).toLocaleString() : "—"}
+                                    {(flow as any).updated_at ? formatBDT((flow as any).updated_at) : "—"}
                                   </span>
                                 </div>
                                 {(flow as any).description && (
@@ -645,7 +646,7 @@ export default function FlowsPage() {
                       </span>
                     </td>
                     <td className="px-5 py-3.5 font-mono text-xs text-on-surface-variant">
-                      {flow.updated_at ? new Date(flow.updated_at).toLocaleString() : "—"}
+                      {flow.updated_at ? formatBDT(flow.updated_at) : "—"}
                     </td>
                     <td className="px-5 py-3.5 text-right">
                       <Link

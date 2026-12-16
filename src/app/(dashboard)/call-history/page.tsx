@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useBusiness } from "@/context/BusinessContext";
 import { api, CallRecord, CallStatsResponse, formatOrderDisplay } from "@/services/api";
+import { formatBDT } from "@/utils/date";
 import {
   History,
   Search,
@@ -252,8 +253,8 @@ export default function CallHistoryPage() {
           esc(c.callStatus || c.outcome),
           esc(c.customerResponse || "none"),
           esc(formatOutcomeLabel(c.outcome)),
-          esc(c.startedAt || c.createdAt),
-          esc(c.createdAt),
+          esc(formatBDT(c.startedAt || c.createdAt)),
+          esc(formatBDT(c.createdAt)),
         ].join(",");
       })
       .join("\n");
@@ -586,7 +587,7 @@ export default function CallHistoryPage() {
                                         #{att.attemptNumber}
                                       </span>
                                       <span className="font-semibold text-on-surface">
-                                        {att.startedAt}
+                                        {formatBDT(att.startedAt)}
                                       </span>
                                       <span className="text-on-surface-variant/40">/</span>
                                       <span className="text-on-surface-variant">

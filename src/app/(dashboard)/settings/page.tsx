@@ -5,6 +5,7 @@ import { useBusiness } from "@/context/BusinessContext";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { COUNTRY_CODES } from "@/lib/constants";
 import { api, API_BASE_URL, CallRecord, CallStatsResponse } from "@/services/api";
+import { formatBDTTime } from "@/utils/date";
 import {
   Settings,
   User,
@@ -2213,8 +2214,8 @@ export default function SettingsPage() {
                 const fullPhone = `${testCallCountryCode}${cleanSub}`;
                 setTestCallRunning(true);
                 setTestCallLogs([
-                  `[${new Date().toLocaleTimeString()}] Calling ${fullPhone}`,
-                  `[${new Date().toLocaleTimeString()}] Flow: ${
+                  `[${formatBDTTime()}] Calling ${fullPhone}`,
+                  `[${formatBDTTime()}] Flow: ${
                     businessFlows.find((f) => f.id === testCallFlowId)?.name || testCallFlowId
                   }`,
                 ]);
@@ -2227,14 +2228,14 @@ export default function SettingsPage() {
                   });
                   setTestCallLogs((prev) => [
                     ...prev,
-                    `[${new Date().toLocaleTimeString()}] Engine Response: ${JSON.stringify(res)}`,
+                    `[${formatBDTTime()}] Engine Response: ${JSON.stringify(res)}`,
                   ]);
                   showToast("Test call originated", "success");
                 } catch (err: any) {
                   const msg = err?.message || "Test call failed";
                   setTestCallLogs((prev) => [
                     ...prev,
-                    `[${new Date().toLocaleTimeString()}] ERROR: ${msg}`,
+                    `[${formatBDTTime()}] ERROR: ${msg}`,
                   ]);
                   showToast(msg, "error");
                 } finally {

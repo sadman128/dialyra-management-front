@@ -516,11 +516,16 @@ export default function OrdersPage() {
                         {canChangeFlow ? (
                           <div className="relative inline-block min-w-[180px]">
                             <select
-                              value={matchedFlow ? order.resolvedFlowId : (defaultFlow?.id || businessFlows.find((f: any) => f.status === "published")?.id || "")}
+                              value={order.resolvedFlowId || ""}
                               disabled={updatingFlowId === order.id}
                               onChange={(e) => handleFlowChange(order, e.target.value)}
                               className="w-full appearance-none pl-3 pr-8 py-1.5 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                             >
+                                {!matchedFlow && order.resolvedFlowId && (
+                                  <option value={order.resolvedFlowId}>
+                                    Missing Flow (#{order.resolvedFlowId})
+                                  </option>
+                                )}
                                 {businessFlows
                                   .filter((flow: any) => flow.status === "published")
                                   .map((flow) => (

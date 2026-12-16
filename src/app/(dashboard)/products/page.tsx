@@ -623,11 +623,16 @@ export default function ProductsPage() {
                         <div className="flex items-center gap-2.5">
                           <div className="relative inline-block min-w-[210px]">
                             <select
-                              value={p.flowId}
+                              value={p.flowId || ""}
                               onChange={(e) => handleQuickFlowChange(p.id, e.target.value)}
                               className="w-full appearance-none bg-surface-container-low hover:bg-surface-container text-xs sm:text-sm font-semibold text-on-surface pl-8 pr-8 py-2 rounded-full border border-outline-variant/30 focus:outline-none focus:ring-2 focus:ring-[#9a55ff]/30 transition cursor-pointer shadow-2xs"
                               title="Change assigned flow"
                             >
+                              {p.flowId && !businessFlows.some((flow: any) => flow.status === "published" && String(flow.id) === String(p.flowId)) && (
+                                <option value={p.flowId}>
+                                  Missing Flow (#{p.flowId})
+                                </option>
+                              )}
                               {businessFlows.filter((flow: any) => flow.status === "published").map((flow) => (
                                 <option key={flow.id} value={flow.id}>
                                   {flow.name} (#{flow.id}) {flow.isDefault ? "(Default)" : ""}
