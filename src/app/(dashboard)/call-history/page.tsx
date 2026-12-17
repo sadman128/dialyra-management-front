@@ -368,7 +368,7 @@ export default function CallHistoryPage() {
                 <th className="px-5 py-3">Attempt #</th>
                 <th className="px-5 py-3">Duration</th>
                 <th className="px-5 py-3">Cost</th>
-                <th className="px-5 py-3">Outcome Status</th>
+                <th className="px-5 py-3">Customer Response</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-variant/15 text-sm text-on-surface">
@@ -443,36 +443,27 @@ export default function CallHistoryPage() {
                           </span>
                         </td>
                         <td className="px-5 py-4">
-                          {call.outcome === "CONFIRMED" && (
-                            <span className="inline-flex items-center gap-1.5 font-bold text-xs sm:text-sm text-on-surface select-none">
-                              <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
-                              <span>Confirmed</span>
+                          <span className="inline-flex items-center gap-1.5 font-bold text-xs sm:text-sm text-on-surface select-none">
+                            <span
+                              className={`w-2 h-2 rounded-full ${
+                                call.outcome === "CONFIRMED"
+                                  ? "bg-emerald-500"
+                                  : call.outcome === "CANCELLED" || call.outcome === "FAILED"
+                                    ? "bg-rose-500"
+                                    : call.outcome === "TRANSFERRED" || call.outcome === "AGENT_CALL"
+                                      ? "bg-[#9a55ff]"
+                                      : "bg-amber-500"
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span>
+                              {formatEventLabel(
+                                call.customerResponse && call.customerResponse !== "none"
+                                  ? call.customerResponse
+                                  : call.outcome
+                              )}
                             </span>
-                          )}
-                          {call.outcome === "CANCELLED" && (
-                            <span className="inline-flex items-center gap-1.5 font-bold text-xs sm:text-sm text-on-surface select-none">
-                              <span className="w-2 h-2 rounded-full bg-rose-500" aria-hidden="true" />
-                              <span>Cancelled</span>
-                            </span>
-                          )}
-                          {call.outcome === "FAILED" && (
-                            <span className="inline-flex items-center gap-1.5 font-bold text-xs sm:text-sm text-on-surface select-none">
-                              <span className="w-2 h-2 rounded-full bg-rose-500" aria-hidden="true" />
-                              <span>Failed</span>
-                            </span>
-                          )}
-                          {(call.outcome === "TRANSFERRED" || call.outcome === "AGENT_CALL") && (
-                            <span className="inline-flex items-center gap-1.5 font-bold text-xs sm:text-sm text-on-surface select-none">
-                              <span className="w-2 h-2 rounded-full bg-[#9a55ff]" aria-hidden="true" />
-                              <span>{formatOutcomeLabel(call.outcome)}</span>
-                            </span>
-                          )}
-                          {!["CONFIRMED", "CANCELLED", "FAILED", "TRANSFERRED", "AGENT_CALL"].includes(call.outcome) && (
-                            <span className="inline-flex items-center gap-1.5 font-bold text-xs sm:text-sm text-on-surface select-none">
-                              <span className="w-2 h-2 rounded-full bg-amber-500" aria-hidden="true" />
-                              <span>{formatOutcomeLabel(call.outcome)}</span>
-                            </span>
-                          )}
+                          </span>
                         </td>
                       </tr>
 

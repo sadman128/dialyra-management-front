@@ -9,6 +9,8 @@ import {
   RefreshCw,
   PhoneCall,
   PhoneOff,
+  PhoneMissed,
+  AlertCircle,
   RotateCw,
   XCircle,
   Loader2,
@@ -32,6 +34,7 @@ const STATUS_META: Record<string, { label: string; dotClass: string }> = {
   cancelled: { label: "Cancelled", dotClass: "bg-rose-500" },
   transferred: { label: "Transferred to Agent", dotClass: "bg-sky-500" },
   no_answer: { label: "No Answer", dotClass: "bg-amber-500" },
+  hangup: { label: "Hung Up", dotClass: "bg-amber-500" },
   busy: { label: "Busy", dotClass: "bg-amber-500" },
   failed: { label: "Failed", dotClass: "bg-rose-500" },
   dnc: { label: "DNC Blocked", dotClass: "bg-rose-600" },
@@ -75,10 +78,14 @@ function renderCallStatusIcon(status: string, label: string) {
     icon = <XCircle size={17} strokeWidth={2.3} className="text-rose-500" />;
   } else if (s === "queued") {
     icon = <ArrowRightCircle size={17} strokeWidth={2.3} className="text-amber-500" />;
-  } else if (s === "retry_scheduled" || s === "no_answer" || s === "busy") {
+  } else if (s === "retry_scheduled" || s === "busy") {
     icon = <RotateCw size={17} strokeWidth={2.3} className="text-amber-500" />;
-  } else if (s === "failed") {
+  } else if (s === "no_answer") {
+    icon = <PhoneMissed size={17} strokeWidth={2.3} className="text-amber-500" />;
+  } else if (s === "hangup") {
     icon = <PhoneOff size={17} strokeWidth={2.3} className="text-rose-500" />;
+  } else if (s === "failed") {
+    icon = <AlertCircle size={17} strokeWidth={2.3} className="text-rose-500" />;
   } else if (s === "calling") {
     icon = <PhoneCall size={17} strokeWidth={2.3} className="text-emerald-500 animate-pulse" />;
   } else if (s === "dnc") {
@@ -93,8 +100,12 @@ function renderCallStatusIcon(status: string, label: string) {
     icon = <Clock size={17} strokeWidth={2.3} className="text-slate-400" />;
   }
   return (
-    <span title={title} className="inline-flex items-center justify-center shrink-0 cursor-help">
+    <span className="group/status relative inline-flex items-center justify-center shrink-0 cursor-help">
       {icon}
+      <span className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 rounded-lg bg-zinc-900 dark:bg-zinc-800 text-white text-[11px] font-semibold whitespace-nowrap shadow-lg opacity-0 scale-95 group-hover/status:opacity-100 group-hover/status:scale-100 transition-all duration-150 z-50">
+        {title}
+        <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-zinc-900 dark:border-t-zinc-800" />
+      </span>
     </span>
   );
 }
@@ -402,6 +413,8 @@ export default function OrdersPage() {
                   { value: "no_auto_call", label: "No Auto Call" },
                   { value: "queued", label: "Queued" },
                   { value: "calling", label: "Calling" },
+                  { value: "no_answer", label: "No Answer" },
+                  { value: "hangup", label: "Hung Up" },
                   { value: "retry_scheduled", label: "Retry Scheduled" },
                   { value: "confirmed", label: "Confirmed" },
                   { value: "cancelled", label: "Cancelled" },
@@ -478,6 +491,7 @@ export default function OrdersPage() {
                   const isManualCallable = statusLower === "no_auto_call" || statusLower === "pending" || statusLower === "call_suppressed";
                   const isRetryable =
                     statusLower === "no_answer" ||
+                    statusLower === "hangup" ||
                     statusLower === "busy" ||
                     statusLower === "failed" ||
                     statusLower === "retry_scheduled";
