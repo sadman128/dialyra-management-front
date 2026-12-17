@@ -170,7 +170,7 @@ export default function CallHistoryPage() {
   const failedCount = callStats
     ? Number(callStats.no_answer_calls || 0) + Number(callStats.busy_calls || 0) + Number(callStats.failed_calls || 0)
     : calls.filter(
-        (c) => c.outcome === "NO_ANSWER" || c.outcome === "BUSY" || c.outcome === "RETRY_QUEUED"
+        (c) => c.outcome === "NO_ANSWER" || c.outcome === "BUSY" || c.outcome === "FAILED" || c.outcome === "RETRY_QUEUED"
       ).length;
 
   const activeList = loadedCalls ?? calls;

@@ -1112,24 +1112,24 @@ export default function SettingsPage() {
                   </button>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-on-surface mb-1">
-                    SIP Prefix
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={5}
-                    value={profileForm.sipLoginPrefix}
-                    onChange={(e) => {
-                      setProfileForm({ ...profileForm, sipLoginPrefix: e.target.value });
-                      setHasChanges(true);
-                    }}
-                    placeholder="None (optional)"
-                    className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl p-2.5 font-mono text-xs font-bold text-on-surface focus:outline-none focus:border-[#9a55ff]"
-                  />
-                </div>
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="block text-xs font-semibold text-on-surface mb-1">
+                      SIP Prefix
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={5}
+                      value={profileForm.sipLoginPrefix}
+                      onChange={(e) => {
+                        setProfileForm({ ...profileForm, sipLoginPrefix: e.target.value });
+                        setHasChanges(true);
+                      }}
+                      placeholder="None (optional)"
+                      className="w-full bg-surface-container-low border border-outline-variant/30 rounded-xl px-3.5 py-2 font-mono text-xs sm:text-sm font-bold text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                    />
+                  </div>
+
                   <div>
                     <label className="block text-xs font-semibold text-on-surface mb-1">
                       Default Call Flow
@@ -1164,30 +1164,48 @@ export default function SettingsPage() {
                       />
                     </div>
                   </div>
+                </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-on-surface mb-1">
-                      Initial Call Delay
-                    </label>
-                    <div className="relative">
-                      <select
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface mb-1">
+                    Initial Call Delay
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+                    <div className="relative flex items-center w-full">
+                      <input
+                        type="number"
+                        min={0}
+                        max={1440}
                         value={callDelayMins}
                         onChange={(e) => {
-                          setCallDelayMins(Number(e.target.value));
+                          const val = Math.max(0, Math.min(1440, parseInt(e.target.value || "0", 10) || 0));
+                          setCallDelayMins(val);
                           setHasChanges(true);
                         }}
-                        className="w-full appearance-none px-3.5 py-2 pr-8 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] cursor-pointer"
-                      >
-                        <option value={0}>Immediate (0 min)</option>
-                        <option value={5}>5 min</option>
-                        <option value={10}>10 min</option>
-                        <option value={15}>15 min</option>
-                        <option value={30}>30 min</option>
-                      </select>
-                      <ChevronDown
-                        size={14}
-                        className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant"
+                        className="w-full px-3 py-2 pr-10 rounded-xl bg-surface-container-low border border-outline-variant/30 text-xs sm:text-sm font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff]"
                       />
+                      <span className="pointer-events-none absolute right-2.5 text-[11px] font-medium text-on-surface-variant">
+                        min
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1.5 w-full">
+                      {[0, 5, 10, 15, 30].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            setCallDelayMins(preset);
+                            setHasChanges(true);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                            callDelayMins === preset
+                              ? "bg-[#9a55ff]/15 text-black dark:text-white border-[#9a55ff]/40"
+                              : "bg-surface-container-low text-black dark:text-white border-outline-variant/30 hover:border-[#9a55ff]/40"
+                          }`}
+                        >
+                          {`${preset}m`}
+                        </button>
+                      ))}
                     </div>
                   </div>
                 </div>
