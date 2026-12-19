@@ -648,8 +648,8 @@ export default function SettingsPage() {
         retry_delay_mins: retryDelayMins,
         call_delay_mins: callDelayMins,
         default_flow_id: defaultFlowId,
-        callback_url: outboundCallbackUrl || undefined,
-        callback_secret: callbackSecret || undefined,
+        callback_url: outboundCallbackUrl.trim() || null,
+        callback_secret: callbackSecret.trim() || null,
         order_status_actions: orderStatusActions,
       });
 
