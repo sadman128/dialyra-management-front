@@ -49,6 +49,9 @@ function formatOutcomeLabel(outcome: string) {
 
 function formatEventLabel(value?: string) {
   if (!value) return "—";
+  const norm = value.toLowerCase().trim();
+  if (norm === "answer" || norm === "answered") return "Answered";
+  if (norm === "in_progress") return "In Progress";
   return value
     .toLowerCase()
     .replace(/_/g, " ")

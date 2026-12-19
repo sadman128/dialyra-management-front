@@ -16,16 +16,20 @@ export function FeaturesSection() {
         {/* Section Header (Screenshot 4 style) */}
         <div className="text-center max-w-3xl mx-auto mb-14 space-y-3">
           <span className="text-xs font-semibold uppercase tracking-wider text-[#c88a08]">
-            — Built for Operations
+            — Built to Save Manual Call Time
           </span>
           <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-[#2d0b4e] tracking-tight leading-tight">
-            Built Like a Sales Tool.{" "}
+            Built to{" "}
             <span className="bg-gradient-to-r from-[#d97706] via-[#f0a60a] to-[#eab308] bg-clip-text text-transparent">
-              Backed by Clean Routing.
+              Save Hours.
+            </span>{" "}
+            Engineered for{" "}
+            <span className="bg-gradient-to-r from-[#d97706] via-[#f0a60a] to-[#eab308] bg-clip-text text-transparent">
+              100% Secure Sync.
             </span>
           </h2>
           <p className="text-sm sm:text-base text-slate-600 max-w-2xl mx-auto">
-            Everything your team needs to connect stores, customize voice prompts, route customer callbacks, and keep calling compliant — in one console.
+            Use Dialyra to connect your store once, run auto order confirmation around the clock, and update real orders inside your own system through secure callbacks.
           </p>
         </div>
 
@@ -39,7 +43,7 @@ export function FeaturesSection() {
                   WooCommerce
                 </div>
                 <div className="px-3 py-2 rounded-xl bg-white border border-slate-200/80 shadow-2xs text-xs font-medium text-slate-700 text-center">
-                  Shopify
+                  Custom API v1
                 </div>
                 <div className="col-span-2 flex justify-center my-1">
                   <div className="w-10 h-10 rounded-xl bg-gradient-primary text-white flex items-center justify-center shadow-md">
@@ -47,7 +51,7 @@ export function FeaturesSection() {
                   </div>
                 </div>
                 <div className="px-3 py-2 rounded-xl bg-white border border-slate-200/80 shadow-2xs text-xs font-medium text-slate-700 text-center">
-                  Custom Store
+                  Token-Secured
                 </div>
                 <div className="px-3 py-2 rounded-xl bg-white border border-slate-200/80 shadow-2xs text-xs font-medium text-slate-700 text-center">
                   Callback URL
@@ -60,10 +64,10 @@ export function FeaturesSection() {
                 01
               </span>
               <h3 className="text-lg font-bold text-[#2d0b4e]">
-                Store Webhooks &amp; Product Flows
+                Auto Confirm Directly in Your System
               </h3>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Paste your store callback URL once, choose WooCommerce, Shopify, or Custom, and assign different call flows to specific products using their External ID.
+                Connect via our WooCommerce plugin or Custom API v1. Every confirmed or cancelled order syncs right back to your system through a 100% secure callback URL — with per-product call flows.
               </p>
             </div>
           </div>
@@ -96,28 +100,32 @@ export function FeaturesSection() {
                   <Headphones size={18} className="text-[#9a55ff]" />
                 </div>
                 <h3 className="text-base font-bold text-[#2d0b4e]">
-                  Live Agents &amp; Inbound Support
+                  Extensions &amp; Agent Calls on Mobile
                 </h3>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Let unsure buyers press Key 3 to speak with your team, or route incoming callbacks straight to your Departments and Extensions.
+                  Create extensions for your team in seconds. Let agents talk to customers or take transferred calls straight from their mobile phone — no desk hardware needed.
                 </p>
               </div>
             </div>
 
             {/* Card 04: Purple Gradient Card */}
-            <div className="rounded-3xl bg-gradient-primary p-7 text-[#22063b] shadow-md flex-1 flex flex-col justify-between relative overflow-hidden">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-md bg-[#22063b] text-[#ffd500] text-xs font-bold">
+            <div className="rounded-3xl bg-gradient-to-br from-[#411264] via-[#5b1d8a] to-[#340d52] p-7 text-white shadow-lg shadow-purple-900/15 flex-1 flex flex-col justify-between relative overflow-hidden">
+              <div className="absolute -right-10 -bottom-10 w-44 h-44 rounded-full bg-[#f0a60a]/15 blur-2xl pointer-events-none" />
+              <div className="flex items-center justify-between relative z-10">
+                <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-md bg-gradient-to-r from-[#eab308] via-[#f0a60a] to-[#ffd500] text-[#22063b] text-xs font-bold">
                   04
                 </span>
-                <Clock size={18} className="text-[#22063b]" />
+                <Clock size={18} className="text-[#ffd500]" />
               </div>
-              <div className="space-y-2 mt-4">
-                <h3 className="text-xl font-bold text-[#22063b]">
-                  Smart Retries, Calling Hours &amp; DNC Protection
+              <div className="space-y-2 mt-4 relative z-10">
+                <h3 className="text-xl font-bold text-white">
+                  Smart Retries, Quiet Hours &amp;{" "}
+                  <span className="bg-gradient-to-r from-[#fde047] via-[#f0a60a] to-[#fbbf24] bg-clip-text text-transparent">
+                    100% Secure Callbacks
+                  </span>
                 </h3>
-                <p className="text-sm font-medium text-[#2d0b4e]/90 leading-relaxed max-w-xl">
-                  Unanswered calls automatically queue for retry without disturbing customers outside your configured Schedule hours, while your Do Not Call list blocks opted-out numbers.
+                <p className="text-sm text-purple-100/95 leading-relaxed max-w-xl">
+                  Unanswered calls retry automatically inside your business hours while your Do Not Call list protects buyers — and every confirmed or cancelled status returns to your store via authenticated callbacks.
                 </p>
               </div>
             </div>
@@ -130,7 +138,7 @@ export function FeaturesSection() {
           <div className="flex flex-wrap items-center gap-6">
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck size={14} className="text-[#f0a60a]" />
-              Multi-business shared balance
+              Multi-store workspace control
             </span>
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck size={14} className="text-[#f0a60a]" />
@@ -138,7 +146,7 @@ export function FeaturesSection() {
             </span>
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck size={14} className="text-[#f0a60a]" />
-              Full Call History &amp; recordings
+              Full Call History &amp; status sync
             </span>
           </div>
         </div>

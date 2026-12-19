@@ -58,6 +58,13 @@ interface BusinessContextType {
 
 const BusinessContext = createContext<BusinessContextType | undefined>(undefined);
 
+const isPublicPath = (p: string) =>
+  p === "/" ||
+  p.startsWith("/login") ||
+  p.startsWith("/register") ||
+  p.startsWith("/privacy") ||
+  p.startsWith("/terms");
+
 export function BusinessProvider({ children }: { children: React.ReactNode }) {
   const { showToast: globalShowToast } = useToast();
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -172,11 +179,7 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
           localStorage.removeItem("dialyra_user");
           localStorage.removeItem("dialyra_active_business_id");
           await api.auth.logout().catch(() => {});
-          if (
-            window.location.pathname !== "/" &&
-            !window.location.pathname.startsWith("/login") &&
-            !window.location.pathname.startsWith("/register")
-          ) {
+          if (!isPublicPath(window.location.pathname)) {
             window.location.href = "/login";
           }
         }
@@ -272,7 +275,7 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
   const hasLoadedRef = useRef(false);
 
   useEffect(() => {
-    if (pathname === "/" || pathname.startsWith("/login") || pathname.startsWith("/register")) {
+    if (isPublicPath(pathname)) {
       hasLoadedRef.current = false;
       return;
     }

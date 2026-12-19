@@ -6,10 +6,42 @@ import { BusinessProvider } from "@/context/BusinessContext";
 
 export const metadata: Metadata = {
   title: {
-    default: "Dialyra",
+    default: "Dialyra — Auto Order Confirmation & Stop Fake COD Orders",
     template: "%s | Dialyra",
   },
-  description: "Manage automated order calls, IVR menus, agents, extensions, and webhooks.",
+  description:
+    "Use Dialyra to save manual call time and automate COD order confirmation. Instant AI voice calls verify buyers, stop fake orders before dispatch, and confirm real orders inside your system through 100% secure callbacks.",
+  keywords: [
+    "Dialyra",
+    "auto order confirmation",
+    "save manual call time",
+    "COD order verification",
+    "stop fake COD orders",
+    "automated confirmation call",
+    "WooCommerce order confirmation plugin",
+    "custom API webhook callback",
+    "e-commerce IVR verification",
+    "reduce courier return losses",
+    "Bangladesh e-commerce automation",
+  ],
+  openGraph: {
+    title: "Dialyra — Auto Order Confirmation & Stop Fake COD Orders",
+    description:
+      "Stop calling every order manually. Let Dialyra call customers seconds after checkout, filter fake COD orders, and auto-confirm real orders in your system via 100% secure callbacks.",
+    type: "website",
+    siteName: "Dialyra",
+    locale: "en_US",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Dialyra — Auto Order Confirmation & Stop Fake COD Orders",
+    description:
+      "Save hours of manual calling. Auto-verify COD orders by phone and sync confirmed statuses back to your store with 100% secure callbacks.",
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
 };
 
 export default function RootLayout({

@@ -653,8 +653,10 @@ function normalizeCallRecord(raw: any): CallRecord {
     normalizedOutcome = "BUSY";
   } else if (callSt === "failed" || resp === "failed" || resp === "canceled") {
     normalizedOutcome = "FAILED";
-  } else if (callSt === "no_answer" || resp === "hangup" || resp === "no_input" || resp === "unrecognized" || resp === "transfer_failed" || resp === "transfer_timeout" || resp === "no_answer" || resp === "none" || callSt === "completed") {
+  } else if (callSt === "no_answer" || resp === "hangup" || resp === "no_input" || resp === "unrecognized" || resp === "invalid_input" || resp === "transfer_failed" || resp === "transfer_timeout" || resp === "no_answer" || resp === "none" || callSt === "completed") {
     normalizedOutcome = "NO_ANSWER";
+  } else if (callSt === "answer" || callSt === "answered" || resp === "in_progress") {
+    normalizedOutcome = "QUEUED";
   }
 
   return {

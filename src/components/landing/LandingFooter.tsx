@@ -9,15 +9,20 @@ export function LandingFooter() {
     <footer className="bg-[#1b0830] text-white relative overflow-hidden">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 pb-12 relative z-10">
         {/* Bottom CTA Banner */}
-        <div className="rounded-3xl bg-gradient-primary p-8 sm:p-12 text-center shadow-2xl">
-          <div className="max-w-2xl mx-auto space-y-5">
-            <h2 className="text-2xl sm:text-4xl font-bold text-[#22063b] tracking-tight">
-              Confirm Every COD Order Before You Ship
+        <div className="rounded-3xl bg-gradient-to-br from-[#411264] via-[#5b1d8a] to-[#340d52] p-8 sm:p-12 text-center shadow-2xl relative overflow-hidden">
+          <div className="absolute -left-16 -top-16 w-56 h-56 rounded-full bg-[#f0a60a]/12 blur-3xl pointer-events-none" />
+          <div className="absolute -right-16 -bottom-16 w-56 h-56 rounded-full bg-[#9a55ff]/20 blur-3xl pointer-events-none" />
+          <div className="max-w-2xl mx-auto space-y-5 relative z-10">
+            <h2 className="text-2xl sm:text-4xl font-bold text-white tracking-tight">
+              Confirm Every COD Order{" "}
+              <span className="bg-gradient-to-r from-[#fde047] via-[#f0a60a] to-[#fbbf24] bg-clip-text text-transparent">
+                Before You Ship
+              </span>
             </h2>
-            <p className="text-sm sm:text-base font-medium text-[#2d0b4e]/90">
+            <p className="text-sm sm:text-base text-purple-100/90">
               Sign in to the Dialyra Management console to configure your store webhooks, call flows, and calling schedule.
             </p>
-            <div className="pt-2 flex items-center justify-center gap-3">
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
               <Link
                 href="/login"
                 className="px-7 py-3 rounded-full btn-gradient-warning text-[#22063b] text-sm font-bold shadow-lg inline-flex items-center gap-2"
@@ -27,18 +32,18 @@ export function LandingFooter() {
               </Link>
               <a
                 href="#sandbox"
-                className="px-6 py-3 rounded-full bg-white/75 hover:bg-white text-[#22063b] text-sm font-semibold border border-[#22063b]/15 transition-colors"
+                className="px-6 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white text-sm font-semibold border border-white/25 transition-colors"
               >
                 Try Live Demo
               </a>
             </div>
-            <div className="pt-2 flex flex-wrap items-center justify-center gap-4 text-xs font-medium text-[#2d0b4e]/85">
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-4 text-xs font-medium text-purple-100/85">
               <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck size={14} className="text-[#22063b]" />
+                <ShieldCheck size={14} className="text-[#ffd500]" />
                 No customer app needed
               </span>
               <span>•</span>
-              <span>WooCommerce, Shopify &amp; Custom</span>
+              <span>WooCommerce Plugin &amp; Custom API v1</span>
               <span>•</span>
               <span>Built by TriZync</span>
             </div>
@@ -88,8 +93,12 @@ export function LandingFooter() {
         <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-purple-200/70">
           <p>© 2026 Dialyra Management · TriZync Solution · Sadman Hossain Sajid</p>
           <div className="flex items-center gap-6">
-            <span>Privacy</span>
-            <span>Terms</span>
+            <Link href="/privacy" className="hover:text-white transition-colors">
+              Privacy
+            </Link>
+            <Link href="/terms" className="hover:text-white transition-colors">
+              Terms
+            </Link>
           </div>
         </div>
       </div>

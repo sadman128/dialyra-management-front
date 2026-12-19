@@ -392,11 +392,27 @@ export default function SettingsPage() {
 
   const [liveWebhookUrl, setLiveWebhookUrl] = useState<string>("");
 
+  const [availableModules, setAvailableModules] = useState<Record<string, string[]>>({
+    woocommerce: ["11.3.1"],
+    custom: ["1.0.0"],
+  });
+
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/api/v1/inbound/modules`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.platforms && typeof data.platforms === "object") {
+          setAvailableModules(data.platforms);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const computedWebhookUrl = useMemo(() => {
     if (liveWebhookUrl) return liveWebhookUrl;
-    if (platform === "woocommerce" && platformVersion) {
+    if (platformVersion && (platform === "woocommerce" || platform === "custom")) {
       const vSlug = platformVersion.replace(/\./g, "-");
-      return `${API_BASE_URL}/api/v1/inbound/webhook/woocommerce-${vSlug}/${businessCode}`;
+      return `${API_BASE_URL}/api/v1/inbound/webhook/${platform}-${vSlug}/${businessCode}`;
     }
     return `${API_BASE_URL}/api/v1/inbound/webhook/${platform}/${businessCode}`;
   }, [liveWebhookUrl, platform, platformVersion, businessCode]);
@@ -619,7 +635,7 @@ export default function SettingsPage() {
       await updateBusinessSettings({
         business_name: profileForm.businessName.trim() || undefined,
         platform,
-        platform_version: platform === "custom" ? null : platformVersion,
+        platform_version: platformVersion,
         timezone: profileForm.timezone.replace(/\s*\(.*\)$/, ""),
         email: profileForm.businessEmail.trim() || undefined,
         phone: profileForm.phone.trim() || undefined,
@@ -1879,10 +1895,11 @@ export default function SettingsPage() {
                       onChange={(e) => {
                         const val = e.target.value as "woocommerce" | "shopify" | "custom";
                         setPlatform(val);
-                        if (val === "custom") {
-                          setPlatformVersion(null);
-                        } else if (!platformVersion) {
-                          setPlatformVersion("11.3.1");
+                        const versions = availableModules[val];
+                        if (versions && versions.length > 0) {
+                          setPlatformVersion(versions[0]);
+                        } else {
+                          setPlatformVersion(val === "custom" ? "1.0.0" : val === "woocommerce" ? "11.3.1" : null);
                         }
                         setHasChanges(true);
                       }}
@@ -1903,17 +1920,39 @@ export default function SettingsPage() {
                   <label className="text-on-surface font-semibold text-xs block mb-1.5">
                     Version
                   </label>
-                  <input
-                    type="text"
-                    value={platform === "custom" ? "" : platformVersion || ""}
-                    disabled={platform === "custom"}
-                    placeholder={platform === "custom" ? "Not required for Custom" : "e.g. 11.3.1"}
-                    onChange={(e) => {
-                      setPlatformVersion(e.target.value || null);
-                      setHasChanges(true);
-                    }}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 font-mono text-xs sm:text-sm font-medium text-on-surface focus:outline-none focus:border-[#9a55ff] disabled:opacity-50"
-                  />
+                  {availableModules[platform] && availableModules[platform].length > 0 ? (
+                    <div className="relative">
+                      <select
+                        value={platformVersion || availableModules[platform][0]}
+                        onChange={(e) => {
+                          setPlatformVersion(e.target.value || null);
+                          setHasChanges(true);
+                        }}
+                        className="w-full appearance-none px-3.5 py-2.5 pr-8 rounded-xl bg-surface-container-low border border-outline-variant/30 font-mono text-xs sm:text-sm font-semibold text-on-surface focus:outline-none focus:border-[#9a55ff] cursor-pointer"
+                      >
+                        {availableModules[platform].map((ver) => (
+                          <option key={ver} value={ver}>
+                            v{ver}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        size={14}
+                        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant"
+                      />
+                    </div>
+                  ) : (
+                    <input
+                      type="text"
+                      value={platformVersion || ""}
+                      placeholder="e.g. 1.0.0"
+                      onChange={(e) => {
+                        setPlatformVersion(e.target.value || null);
+                        setHasChanges(true);
+                      }}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 font-mono text-xs sm:text-sm font-medium text-on-surface focus:outline-none focus:border-[#9a55ff]"
+                    />
+                  )}
                 </div>
               </div>
 
@@ -2004,121 +2043,16 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            {/* Developer Integration Specification */}
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowCallbackSpec((prev) => !prev)}
-                className="text-xs font-semibold text-[#9a55ff] hover:underline underline-offset-4 cursor-pointer"
+            {/* Developer Integration Docs */}
+            <div className="pt-1">
+              <a
+                href="/integrations"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-gradient-primary text-white text-xs font-bold shadow-sm hover:opacity-95 transition-opacity"
               >
-                {showCallbackSpec ? "Hide Developer Callback Specification" : "Show Developer Callback Specification"}
-              </button>
+                <span>Integration Docs</span>
+                <span>→</span>
+              </a>
             </div>
-            {showCallbackSpec && (
-            <div className="p-4 rounded-xl bg-surface-container-low/60 border border-outline-variant/25 space-y-4 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-on-surface">Developer Callback Specification</span>
-                <span className="font-mono text-[11px] px-2.5 py-0.5 rounded-full bg-purple-500/10 text-[#9a55ff] font-semibold">
-                  POST · JSON · 5s Timeout
-                </span>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="font-semibold text-on-surface-variant">HTTP Headers Sent by Dialyra</div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 font-mono text-[11px]">
-                  <div className="p-2 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/25">
-                    <span className="text-on-surface-variant block">Content-Type</span>
-                    <span className="text-on-surface font-semibold">application/json</span>
-                  </div>
-                  <div className="p-2 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/25">
-                    <span className="text-on-surface-variant block">User-Agent</span>
-                    <span className="text-on-surface font-semibold">Dialyra-Voice-Engine/1.0</span>
-                  </div>
-                  <div className="p-2 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/25">
-                    <span className="text-on-surface-variant block">X-Dialyra-Callback-Token</span>
-                    <span className="text-on-surface font-semibold">&lt;callback_token&gt;</span>
-                  </div>
-                  <div className="p-2 rounded-lg bg-white dark:bg-[#18181b] border border-outline-variant/25">
-                    <span className="text-on-surface-variant block">X-Dialyra-Signature</span>
-                    <span className="text-on-surface font-semibold">sha256=&lt;hmac_hex&gt;</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-on-surface-variant">JSON Payload Schema Example</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleCopy(
-                        JSON.stringify(
-                          {
-                            event: "dialyra.call_completed",
-                            order_id: "1045",
-                            customer_phone: "+8801711223344",
-                            customer_response: "confirmed",
-                            call_status: "confirmed",
-                            dtmf_key: "1",
-                            duration_seconds: 32,
-                            billsec: 28,
-                            recording_url: null,
-                            timestamp: "2026-11-29T12:00:00.000Z",
-                          },
-                          null,
-                          2
-                        ),
-                        "Callback JSON Schema"
-                      )
-                    }
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container hover:bg-surface-container-high text-[#9a55ff] font-bold text-[11px] cursor-pointer"
-                  >
-                    <Copy size={12} />
-                    <span>Copy JSON</span>
-                  </button>
-                </div>
-                <pre className="p-3 rounded-xl bg-[#09090b] text-emerald-300 font-mono text-[11px] overflow-x-auto leading-relaxed border border-zinc-800">{`{
-  "event": "dialyra.call_completed",
-  "order_id": "1045",
-  "customer_phone": "+8801711223344",
-  "customer_response": "confirmed",
-  "call_status": "confirmed",
-  "dtmf_key": "1",
-  "duration_seconds": 32,
-  "billsec": 28,
-  "recording_url": null,
-  "timestamp": "2026-11-29T12:00:00.000Z"
-}`}</pre>
-              </div>
-
-              <div className="overflow-x-auto border border-outline-variant/20 rounded-xl bg-white dark:bg-[#18181b]">
-                <table className="w-full text-left border-collapse text-[11px]">
-                  <thead className="bg-surface-container-low/70 text-on-surface-variant border-b border-outline-variant/20">
-                    <tr>
-                      <th className="px-3 py-2 font-semibold">Field</th>
-                      <th className="px-3 py-2 font-semibold">Type</th>
-                      <th className="px-3 py-2 font-semibold">Values / Description</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-outline-variant/15 text-on-surface">
-                    <tr><td className="px-3 py-1.5 font-mono font-bold">event</td><td className="px-3 py-1.5 font-mono">string</td><td className="px-3 py-1.5">Always <code>"dialyra.call_completed"</code></td></tr>
-                    <tr><td className="px-3 py-1.5 font-mono font-bold">order_id</td><td className="px-3 py-1.5 font-mono">string</td><td className="px-3 py-1.5">Your storefront <code>external_order_id</code> (or internal ID fallback)</td></tr>
-                    <tr><td className="px-3 py-1.5 font-mono font-bold">customer_phone</td><td className="px-3 py-1.5 font-mono">string</td><td className="px-3 py-1.5">E.164 normalized phone number</td></tr>
-                    <tr><td className="px-3 py-1.5 font-mono font-bold">customer_response</td><td className="px-3 py-1.5 font-mono">string</td><td className="px-3 py-1.5"><code>confirmed</code> | <code>cancelled</code> | <code>transferred</code> | <code>no_answer</code> | <code>busy</code> | <code>failed</code> | <code>none</code></td></tr>
-                    <tr><td className="px-3 py-1.5 font-mono font-bold">call_status</td><td className="px-3 py-1.5 font-mono">string</td><td className="px-3 py-1.5"><code>confirmed</code> | <code>cancelled</code> | <code>transferred</code> | <code>retry_scheduled</code> | <code>failed</code></td></tr>
-                    <tr><td className="px-3 py-1.5 font-mono font-bold">dtmf_key</td><td className="px-3 py-1.5 font-mono">string | null</td><td className="px-3 py-1.5">Keypad digit pressed by customer (e.g. <code>"1"</code>, <code>"2"</code>), or <code>null</code></td></tr>
-                    <tr><td className="px-3 py-1.5 font-mono font-bold">duration_seconds / billsec</td><td className="px-3 py-1.5 font-mono">number</td><td className="px-3 py-1.5">Total call duration and answered billable seconds</td></tr>
-                    <tr><td className="px-3 py-1.5 font-mono font-bold">timestamp</td><td className="px-3 py-1.5 font-mono">ISO-8601</td><td className="px-3 py-1.5">UTC timestamp when outcome was dispatched; respond with HTTP <code>2xx</code> within 5s</td></tr>
-                  </tbody>
-                </table>
-              </div>
-
-              <p className="text-[11px] text-on-surface-variant">
-                Verify authenticity by computing <code>HMAC-SHA256(rawRequestBody, signingSecret)</code> and comparing with{" "}
-                <code>X-Dialyra-Signature</code> (prefixed with <code>sha256=</code>) using constant-time comparison.
-              </p>
-            </div>
-            )}
           </div>
         </div>
       )}
