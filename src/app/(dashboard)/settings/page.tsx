@@ -235,6 +235,7 @@ export default function SettingsPage() {
   const [callbackSecret, setCallbackSecret] = useState(
     activeBusiness.callback_secret || ""
   );
+  const [showCallbackSecret, setShowCallbackSecret] = useState(false);
   const [dialyraToken, setDialyraToken] = useState("");
   const [showDialyraToken, setShowDialyraToken] = useState(false);
   const [regeneratingDialyraToken, setRegeneratingDialyraToken] = useState(false);
@@ -1824,7 +1825,7 @@ export default function SettingsPage() {
               {/* Per-Business Dialyra Main Engine Token */}
               <div>
                 <label className="text-on-surface font-semibold text-xs block mb-1.5">
-                  Dialyra Access Token (Per-Business)
+                  Dialyra Token (Inbound Webhook HMAC Signing Secret)
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="flex-1 min-w-[220px] flex items-center gap-2 bg-surface-container-low border border-outline-variant/30 rounded-xl px-3.5 py-2.5">
@@ -2021,16 +2022,28 @@ export default function SettingsPage() {
                   Callback Token (Sent in Header)
                 </label>
                 <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={callbackSecret}
-                    onChange={(e) => {
-                      setCallbackSecret(e.target.value);
-                      setHasChanges(true);
-                    }}
-                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 font-mono text-xs sm:text-sm text-on-surface focus:outline-none focus:border-[#9a55ff]"
-                    placeholder="Paste token from your WooCommerce plugin"
-                  />
+                  <div className="flex-1 flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30 focus-within:border-[#9a55ff]">
+                    <input
+                      type={showCallbackSecret ? "text" : "password"}
+                      value={callbackSecret}
+                      onChange={(e) => {
+                        setCallbackSecret(e.target.value);
+                        setHasChanges(true);
+                      }}
+                      className="flex-1 bg-transparent font-mono text-xs sm:text-sm text-on-surface focus:outline-none min-w-0"
+                      placeholder="Paste token from your WooCommerce plugin"
+                      autoComplete="off"
+                    />
+                    {callbackSecret && (
+                      <button
+                        type="button"
+                        onClick={() => setShowCallbackSecret((prev) => !prev)}
+                        className="text-xs font-semibold text-on-surface-variant hover:text-[#9a55ff] cursor-pointer shrink-0"
+                      >
+                        {showCallbackSecret ? "Hide" : "Show"}
+                      </button>
+                    )}
+                  </div>
                   <button
                     onClick={() => handleCopy(callbackSecret, "Callback Token")}
                     className="px-3.5 py-2.5 rounded-full border border-outline-variant/40 bg-surface-container-low hover:bg-surface-container text-on-surface text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
