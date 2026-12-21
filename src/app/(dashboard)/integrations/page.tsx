@@ -265,6 +265,7 @@ export default function IntegrationsDocsPage() {
   const bizCode = activeBusiness?.business_code || "<your_business_code>";
   const customWebhookUrl = `${API_BASE_URL}/api/v1/inbound/webhook/custom-1-0-0/${bizCode}`;
   const customStatusUrl = `${API_BASE_URL}/api/v1/inbound/webhook/custom-1-0-0/${bizCode}/external-status`;
+  const agentCallUrl = `${API_BASE_URL}/api/v1/inbound/${bizCode}/agents/call/originate`;
   const wooWebhookUrl = `${API_BASE_URL}/api/v1/inbound/webhook/woocommerce-11-3-1/${bizCode}`;
 
   const callbackUrlExample =
@@ -298,6 +299,7 @@ export default function IntegrationsDocsPage() {
 ### Incoming (Your Store -> Dialyra)
 - **Orders, Products & Ping (APIs 1–5):** \`POST ${customWebhookUrl}\`
 - **Status Sync — One-Time Setup (API 6):** \`POST ${customStatusUrl}\`
+- **Agent Click-to-Call Originate (API 9 · Direct REST):** \`POST ${agentCallUrl}\`
 
 ### Outgoing (Dialyra -> Your Store)
 - **Call Lifecycle & Outcomes (API 7):** \`POST ${callbackUrlExample}\` *(saved in Settings -> Webhooks)*
@@ -570,6 +572,23 @@ Route::post('/api/dialyra/order-callback', function (Request $request) {
 
 ---
 
+## 9. Agent Click-to-Call Originate (Direct REST API)
+\`POST ${agentCallUrl}\`
+
+*(Bypasses payload modules. Requires the exact same \`X-Dialyra-Timestamp\` and \`X-Dialyra-Signature\` HMAC-SHA256 headers as APIs 1–6.)*
+
+\`\`\`json
+{
+  "extension": "101",
+  "phone": "01720128825"
+}
+\`\`\`
+- **\`extension\`** *(required, string)*: Agent's Dialyra SIP extension (e.g. \`"101"\`).
+- **\`phone\`** *(required, string)*: Customer's 11-digit BD mobile number (or 13 digits with \`880\` prefix).
+- **Response (200 OK):** \`{ "success": true, "message": "Call initiated from Ext 101 to 01720128825.", "from_extension": "101", "to": "01720128825", "data": { ... } }\`
+
+---
+
 ## Important Implementation Rules
 1. **Prevent Echo Loops:** Do NOT fire \`order.update\` back to Dialyra when handling \`/order-callback\` or \`/order-status\`.
 2. **Verify Token:** Always check \`X-Dialyra-Callback-Token\` with constant-time comparison.
@@ -731,6 +750,10 @@ The plugin automatically signs every outbound request with \`X-Dialyra-Timestamp
                   <li>
                     <strong className="text-on-surface">API 6 (One-time):</strong> Status Sync →{" "}
                     <code className="text-[#411264] dark:text-purple-300">.../external-status</code>
+                  </li>
+                  <li>
+                    <strong className="text-on-surface">API 9 (REST):</strong> Agent Click-to-Call →{" "}
+                    <code className="text-[#411264] dark:text-purple-300">.../{bizCode}/agents/call/originate</code>
                   </li>
                 </ul>
               </div>
@@ -1453,6 +1476,54 @@ Route::post('/api/dialyra/order-callback', function (Request $request) {
             />
           </ApiCard>
 
+          {/* API 9: Agent Click-to-Call Originate */}
+          <ApiCard
+            number="9"
+            title="Agent Click-to-Call Originate (Direct REST API)"
+            badge="Incoming · REST · HMAC Required"
+            description="Initiate a direct call from an agent's SIP extension to a customer phone number right from your own admin panel. This endpoint bypasses payload modules (direct REST API) and requires the exact same X-Dialyra-Timestamp and X-Dialyra-Signature HMAC-SHA256 headers as APIs 1–6. Dialyra forwards the call to Main Engine using your store's X-Dialyra-Access-Token."
+          >
+            <EndpointBar
+              id="ep-agent-call"
+              direction="Incoming"
+              url={agentCallUrl}
+              onCopy={handleCopy}
+              copiedKey={copiedKey}
+            />
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <CodeBlock
+                id="agent-call-req"
+                title="Request Body (JSON)"
+                copiedKey={copiedKey}
+                onCopy={handleCopy}
+                code={`{
+  "extension": "101",
+  "phone": "01720128825"
+}`}
+              />
+              <CodeBlock
+                id="agent-call-res"
+                title="Response (HTTP 200 OK)"
+                copiedKey={copiedKey}
+                onCopy={handleCopy}
+                code={`{
+  "success": true,
+  "message": "Call initiated from Ext 101 to 01720128825.",
+  "from_extension": "101",
+  "to": "01720128825",
+  "data": {}
+}`}
+              />
+            </div>
+            <FieldTable
+              rows={[
+                { field: "extension", type: "string", required: "Yes", desc: 'Agent SIP extension assigned in Dialyra (e.g. "101"). Also accepts alias "from_extension".' },
+                { field: "phone", type: "string", required: "Yes", desc: 'Customer 11-digit BD mobile number (e.g. "01720128825") or 13 digits with 880 prefix. Also accepts alias "to".' },
+                { field: "timeout_seconds", type: "number", required: "No", desc: "Ring timeout in seconds (10–120, defaults to 30)." },
+              ]}
+            />
+          </ApiCard>
+
           {/* Critical Rules */}
           <div className="p-5 sm:p-6 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-950 dark:text-amber-200 space-y-2.5">
             <div className="font-extrabold flex items-center gap-2 text-base">
@@ -1508,6 +1579,10 @@ Route::post('/api/dialyra/order-callback', function (Request $request) {
             <li>
               Click <strong className="text-on-surface">Save &amp; Test</strong> in WordPress. A green{" "}
               <code>Ping 200 OK · Statuses synced</code> message confirms your store is connected and HMAC-secured.
+            </li>
+            <li>
+              <em>(Optional — Agent Click-to-Call)</em> In <strong className="text-on-surface">Dialyra Connector → 3. Agent Extensions</strong>{" "}
+              (Admins only), assign a Dialyra SIP extension to each WordPress user and click <strong>Save Extensions</strong>. A phone icon will appear beside each order in WooCommerce Orders (HPOS &amp; legacy).
             </li>
           </ol>
           <p className="text-xs text-on-surface-variant leading-relaxed pt-1">
